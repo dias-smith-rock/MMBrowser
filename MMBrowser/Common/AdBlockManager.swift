@@ -273,8 +273,8 @@ final class AdBlockManager {
     }
 }
 
-/// Keeps Facebook mobile Reels/watch viewers full-bleed in WKWebView.
-/// Only runs on explicit watch/reel routes — never mutates the main news feed (avoids black screens).
+/// Expands tiny Facebook video viewers without touching the news-feed homepage layout.
+/// Only mutates videos inside `[role="dialog"]` or on explicit watch/reel routes.
 enum FacebookVideoLayoutFix {
     static var userScript: WKUserScript {
         WKUserScript(source: scriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -284,8 +284,8 @@ enum FacebookVideoLayoutFix {
 
     private static let scriptSource: String = #"""
     (function() {
-      if (window.__mmFbVideoLayoutFix) return;
-      window.__mmFbVideoLayoutFix = true;
+      if (window.__mmFbVideoLayoutFixV3) return;
+      window.__mmFbVideoLayoutFixV3 = true;
       try {
         var h = (location.hostname || '').toLowerCase();
         if (h !== 'facebook.com' && h.indexOf('.facebook.com') === -1
@@ -296,15 +296,6 @@ enum FacebookVideoLayoutFix {
       } catch (e) { return; }
 
       var VIEWPORT = 'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
-
-      function isWatchContext() {
-        try {
-          var p = (location.pathname || '').toLowerCase();
-          if (/\/(reel|reels|watch|videos)\b/.test(p)) return true;
-          if (/story\.php/.test(p)) return true;
-        } catch (e) {}
-        return false;
-      }
 
       function applyViewport() {
         try {
@@ -317,45 +308,96 @@ enum FacebookVideoLayoutFix {
             return;
           }
           for (var i = 0; i < metas.length; i++) {
+            // Do not shrink an already-mobile viewport; only normalize obvious desktop widths.
+            var cur = metas[i].getAttribute('content') || '';
+            if (/width\s*=\s*device-width/i.test(cur) && /initial-scale\s*=\s*1/i.test(cur)) return;
             metas[i].setAttribute('content', VIEWPORT);
           }
         } catch (e) {}
       }
 
-      function expandVideoTree(video) {
-        if (!video) return;
+      function isWatchURL() {
         try {
+          var p = (location.pathname || '').toLowerCase();
+          if (/\/(reel|reels|watch|videos)\b/.test(p)) return true;
+          if (/story\.php/.test(p)) return true;
+        } catch (e) {}
+        return false;
+      }
+
+      /// Strict gate: never restyle the homepage feed — only dialog overlays or watch routes.
+      function viewerScope(video) {
+        if (!video) return null;
+        var dialog = video.closest('[role="dialog"]');
+        if (dialog) return dialog;
+        if (isWatchURL()) {
+          // On dedicated watch/reel pages, scope to the nearest large dark stage if possible.
+          var node = video.parentElement;
+          for (var i = 0; i < 8 && node && node !== document.body; i++) {
+            try {
+              var r = node.getBoundingClientRect();
+              if (r.width >= window.innerWidth * 0.85 && r.height >= window.innerHeight * 0.55) {
+                return node;
+              }
+            } catch (e) {}
+            node = node.parentElement;
+          }
+          return video.parentElement;
+        }
+        return null;
+      }
+
+      function sizeWithin(scope, video) {
+        if (!scope || !video || !scope.contains(video)) return;
+        try {
+          video.removeAttribute('width');
+          video.removeAttribute('height');
           video.style.setProperty('width', '100%', 'important');
           video.style.setProperty('height', '100%', 'important');
+          video.style.setProperty('max-width', '100%', 'important');
+          video.style.setProperty('max-height', '100%', 'important');
           video.style.setProperty('object-fit', 'contain', 'important');
         } catch (e) {}
+
+        // Only restyle ancestors inside the scoped viewer — never climb into the feed shell.
         var node = video.parentElement;
-        for (var depth = 0; depth < 6 && node && node !== document.body; depth++) {
-          if (node === document.documentElement) break;
-          if (node.id === 'root' || node.getAttribute('role') === 'main') break;
+        for (var depth = 0; depth < 8 && node && scope.contains(node); depth++) {
           try {
-            var rect = node.getBoundingClientRect();
-            if (rect.height < window.innerHeight * 0.55 || rect.width < window.innerWidth * 0.55) {
+            var r = node.getBoundingClientRect();
+            if (r.width < window.innerWidth * 0.6 || r.height < window.innerHeight * 0.4) {
               node.style.setProperty('width', '100%', 'important');
               node.style.setProperty('max-width', '100%', 'important');
-              node.style.setProperty('min-height', Math.floor(window.innerHeight * 0.7) + 'px', 'important');
+              node.style.setProperty('height', '100%', 'important');
+              node.style.setProperty('min-height', '60vh', 'important');
+              node.style.setProperty('flex', '1 1 auto', 'important');
             }
           } catch (e2) {}
+          if (node === scope) break;
           node = node.parentElement;
         }
+
+        try {
+          if (scope.getAttribute('role') === 'dialog') {
+            scope.style.setProperty('width', '100vw', 'important');
+            scope.style.setProperty('height', '100vh', 'important');
+            scope.style.setProperty('max-width', '100vw', 'important');
+            scope.style.setProperty('max-height', '100vh', 'important');
+          }
+        } catch (e3) {}
       }
 
       function fix() {
         applyViewport();
-        if (!isWatchContext()) return;
         try {
           var videos = document.querySelectorAll('video');
           for (var i = 0; i < videos.length; i++) {
             var v = videos[i];
+            var scope = viewerScope(v);
+            if (!scope) continue;
             var r = v.getBoundingClientRect();
-            if (r.width > 0 && r.width < window.innerWidth * 0.72) {
-              expandVideoTree(v);
-            }
+            if (r.width <= 0) continue;
+            if (r.width >= window.innerWidth * 0.7 && r.height >= window.innerHeight * 0.45) continue;
+            sizeWithin(scope, v);
           }
         } catch (e) {}
       }
@@ -368,12 +410,12 @@ enum FacebookVideoLayoutFix {
         pending = setTimeout(function() {
           pending = null;
           fix();
-        }, 500);
+        }, 400);
       }
-      setInterval(schedule, 2500);
+      setInterval(schedule, 2000);
       try {
         new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
-      } catch (e3) {}
+      } catch (e4) {}
     })();
     """#
 }

@@ -74,7 +74,7 @@ Valuable for acquisition, retention, or polish. Listed in full so media, ads, We
 | **Ad-free product chrome** | X Browser does not monetize with in-app ads (no AdMob-style banners / interstitials / app-open ads in the app UI) on Free or Premium. Optional Premium is App Store subscription or Lifetime one-time purchase. Website marketing leads with this alongside web blocking. |
 | **Block Ads & Trackers** | Blocks ad/tracker network requests and hides common on-page ad banners. Toggle in Settings; address-bar shield reflects protection. Paired on the site with “no in-app ads” as the dual ad-free story. |
 | **Filter Facebook Sponsored** | Settings → Privacy & Security toggle (default on). Best-effort hide of Facebook feed Sponsored / 「赞助内容」 posts (handles scrambled letter spans, SVG labels, and ads/about links). Collapses post cards only — does not hide the feed shell. Fragile if Facebook changes markup. |
-| **Facebook mobile video layout** | Forces a mobile viewport and expands Reels/watch video stages that otherwise render as a tiny player in WKWebView. |
+| **Facebook mobile video layout** | Forces a mobile viewport and expands tiny Reels/watch/overlay video stages in WKWebView (including in-feed video viewers). |
 | **Accurate Block Count** | Optional shield badge that counts blocks via a heavier page scan (uses more CPU). |
 | **Filter updates** | Downloadable/updatable filter packs so blocking can recover after site changes. |
 | **Per-page ad block toggle** | Turn ad blocking on/off for the current page from the page menu without changing the global setting. |
