@@ -62,7 +62,9 @@ enum MediaPlaybackSupport {
         "youtube.com", "youtu.be", "youtube-nocookie.com",
         // Social / short video (US Top 100 + peers)
         "x.com", "twitter.com",
-        "facebook.com", "fb.watch", "fb.com", "instagram.com",
+        // Note: facebook.com / fb.com / messenger omitted — heavy document-start PiP bridge
+        // caused first-load cancel+reload white screens; install on demand when a video plays.
+        "instagram.com",
         "tiktok.com", "reddit.com", "linkedin.com", "pinterest.com",
         "discord.com", "threads.net",
         // Subscription / live streaming

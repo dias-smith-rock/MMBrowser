@@ -342,6 +342,13 @@ enum PageCleanerManager {
         var s = document.createElement('style');
         s.id = STYLE_ID;
         s.textContent = ''
+          + 'html.mm-page-cleaner-picking, html.mm-page-cleaner-picking body,'
+          + 'html.mm-page-cleaner-picking body *{'
+          + '-webkit-touch-callout:none!important;-webkit-user-select:none!important;'
+          + 'user-select:none!important;}'
+          + 'html.mm-page-cleaner-picking #' + BAR_ID + ','
+          + 'html.mm-page-cleaner-picking #' + BAR_ID + ' *{'
+          + '-webkit-user-select:none!important;user-select:none!important;}'
           + '.' + HIGHLIGHT + '{outline:2px solid #0A84FF!important;outline-offset:2px!important;'
           + 'cursor:pointer!important;}'
           + '#' + BAR_ID + '{position:fixed!important;z-index:2147483647!important;'
@@ -717,20 +724,48 @@ enum PageCleanerManager {
         bar.style.left = Math.round(left) + 'px';
       }
 
-      function onClick(e) {
-        if (!api.enabled) return;
-        var el = e.target;
+      var didSelectFromPointer = false;
+      var CAPTURE_BLOCK = { capture: true, passive: false };
+      var CAPTURE_PASSIVE = { capture: true, passive: true };
+      var MOVE_THRESH = 8;
+      var gesture = { active: false, scrolled: false, startX: 0, startY: 0 };
+
+      function isBarEvent(e) {
+        var t = e && e.target;
+        if (t && t.nodeType === 3) t = t.parentElement;
+        return !!(t && t.closest && t.closest('#' + BAR_ID));
+      }
+
+      function blockNative(e) {
+        try {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+        } catch (err) {}
+      }
+
+      function eventPoint(e) {
+        if (e.changedTouches && e.changedTouches[0]) {
+          return { x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY };
+        }
+        if (e.touches && e.touches[0]) {
+          return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        }
+        if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+          return { x: e.clientX, y: e.clientY };
+        }
+        return null;
+      }
+
+      function selectAt(rawTarget, clientX, clientY) {
+        var el = rawTarget;
         if (el && el.nodeType === 3) el = el.parentElement;
-        if (el && el.closest && el.closest('#' + BAR_ID)) return;
         while (el && el.nodeType === 1 && isIgnorable(el)) {
           el = el.parentElement;
         }
         if (isIgnorable(el)) return;
-        el = resolveTarget(el, e.clientX, e.clientY);
+        el = resolveTarget(el, clientX, clientY);
         if (isIgnorable(el)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
         ensureStyle();
         clearHighlight();
         selected = el;
@@ -738,8 +773,141 @@ enum PageCleanerManager {
         placeActionBar(el);
       }
 
+      /// Do not preventDefault on down — that would kill scrolling. Only track the gesture.
+      function onPointerDown(e) {
+        if (!api.enabled || isBarEvent(e)) return;
+        var p = eventPoint(e);
+        if (!p) return;
+        gesture.active = true;
+        gesture.scrolled = false;
+        gesture.startX = p.x;
+        gesture.startY = p.y;
+      }
+
+      function onPointerMove(e) {
+        if (!api.enabled || !gesture.active || gesture.scrolled) return;
+        var p = eventPoint(e);
+        if (!p) return;
+        if (Math.abs(p.x - gesture.startX) > MOVE_THRESH
+            || Math.abs(p.y - gesture.startY) > MOVE_THRESH) {
+          gesture.scrolled = true;
+        }
+      }
+
+      function markSelectedFromPointer() {
+        didSelectFromPointer = true;
+        setTimeout(function() { didSelectFromPointer = false; }, 450);
+      }
+
+      /// Tap → block activation + select. Scroll → leave native scroll alone.
+      function onPointerUp(e) {
+        if (!api.enabled || isBarEvent(e)) return;
+        if (e.type === 'pointerup' && e.button != null && e.button !== 0) return;
+        var wasScroll = gesture.scrolled;
+        var wasActive = gesture.active;
+        gesture.active = false;
+        if (!wasActive) return;
+        if (wasScroll) {
+          markSelectedFromPointer();
+          return;
+        }
+        blockNative(e);
+        var p = eventPoint(e);
+        var target = e.target;
+        if (p) {
+          try { target = document.elementFromPoint(p.x, p.y) || target; } catch (err2) {}
+          selectAt(target, p.x, p.y);
+        } else {
+          selectAt(target, e.clientX, e.clientY);
+        }
+        markSelectedFromPointer();
+      }
+
+      function onClick(e) {
+        if (!api.enabled || isBarEvent(e)) return;
+        // Always suppress activation clicks in pick mode (including post-scroll ghosts).
+        blockNative(e);
+        if (didSelectFromPointer || gesture.scrolled) return;
+        selectAt(e.target, e.clientX, e.clientY);
+      }
+
+      function onSubmit(e) {
+        if (!api.enabled || isBarEvent(e)) return;
+        blockNative(e);
+      }
+
+      /// Kill long-press menus / text selection / drag-start while picking.
+      function onLongPressChrome(e) {
+        if (!api.enabled || isBarEvent(e)) return;
+        blockNative(e);
+      }
+
+      function onSelectionChange() {
+        if (!api.enabled) return;
+        try {
+          var sel = window.getSelection && window.getSelection();
+          if (sel && sel.rangeCount && sel.removeAllRanges) sel.removeAllRanges();
+        } catch (errSel) {}
+      }
+
       function onScroll() {
+        if (gesture.active) gesture.scrolled = true;
         if (selected) placeActionBar(selected);
+      }
+
+      function setPickingClass(on) {
+        try {
+          var root = document.documentElement;
+          if (!root) return;
+          if (on) root.classList.add('mm-page-cleaner-picking');
+          else root.classList.remove('mm-page-cleaner-picking');
+        } catch (err3) {}
+      }
+
+      function addPickListeners() {
+        document.addEventListener('touchstart', onPointerDown, CAPTURE_PASSIVE);
+        document.addEventListener('mousedown', onPointerDown, CAPTURE_PASSIVE);
+        document.addEventListener('pointerdown', onPointerDown, CAPTURE_PASSIVE);
+        document.addEventListener('touchmove', onPointerMove, CAPTURE_PASSIVE);
+        document.addEventListener('mousemove', onPointerMove, CAPTURE_PASSIVE);
+        document.addEventListener('pointermove', onPointerMove, CAPTURE_PASSIVE);
+        document.addEventListener('touchend', onPointerUp, CAPTURE_BLOCK);
+        document.addEventListener('touchcancel', onPointerUp, CAPTURE_BLOCK);
+        document.addEventListener('pointerup', onPointerUp, CAPTURE_BLOCK);
+        document.addEventListener('mouseup', onPointerUp, CAPTURE_BLOCK);
+        document.addEventListener('click', onClick, CAPTURE_BLOCK);
+        document.addEventListener('auxclick', onClick, CAPTURE_BLOCK);
+        document.addEventListener('dblclick', onClick, CAPTURE_BLOCK);
+        document.addEventListener('submit', onSubmit, CAPTURE_BLOCK);
+        document.addEventListener('contextmenu', onLongPressChrome, CAPTURE_BLOCK);
+        document.addEventListener('selectstart', onLongPressChrome, CAPTURE_BLOCK);
+        document.addEventListener('selectionchange', onSelectionChange, true);
+        document.addEventListener('dragstart', onLongPressChrome, CAPTURE_BLOCK);
+        window.addEventListener('scroll', onScroll, true);
+        window.addEventListener('resize', onScroll, true);
+      }
+
+      function removePickListeners() {
+        document.removeEventListener('touchstart', onPointerDown, true);
+        document.removeEventListener('mousedown', onPointerDown, true);
+        document.removeEventListener('pointerdown', onPointerDown, true);
+        document.removeEventListener('touchmove', onPointerMove, true);
+        document.removeEventListener('mousemove', onPointerMove, true);
+        document.removeEventListener('pointermove', onPointerMove, true);
+        document.removeEventListener('touchend', onPointerUp, true);
+        document.removeEventListener('touchcancel', onPointerUp, true);
+        document.removeEventListener('pointerup', onPointerUp, true);
+        document.removeEventListener('mouseup', onPointerUp, true);
+        document.removeEventListener('click', onClick, true);
+        document.removeEventListener('auxclick', onClick, true);
+        document.removeEventListener('dblclick', onClick, true);
+        document.removeEventListener('submit', onSubmit, true);
+        document.removeEventListener('contextmenu', onLongPressChrome, true);
+        document.removeEventListener('selectstart', onLongPressChrome, true);
+        document.removeEventListener('selectionchange', onSelectionChange, true);
+        document.removeEventListener('dragstart', onLongPressChrome, true);
+        window.removeEventListener('scroll', onScroll, true);
+        window.removeEventListener('resize', onScroll, true);
       }
 
       var api = {
@@ -748,16 +916,18 @@ enum PageCleanerManager {
           if (api.enabled) return;
           api.enabled = true;
           ensureStyle();
-          document.addEventListener('click', onClick, true);
-          window.addEventListener('scroll', onScroll, true);
-          window.addEventListener('resize', onScroll, true);
+          setPickingClass(true);
+          try {
+            var sel = window.getSelection && window.getSelection();
+            if (sel && sel.removeAllRanges) sel.removeAllRanges();
+          } catch (err4) {}
+          addPickListeners();
         },
         disable: function() {
           if (!api.enabled) return;
           api.enabled = false;
-          document.removeEventListener('click', onClick, true);
-          window.removeEventListener('scroll', onScroll, true);
-          window.removeEventListener('resize', onScroll, true);
+          removePickListeners();
+          setPickingClass(false);
           clearHighlight();
           removeActionBar();
           selected = null;

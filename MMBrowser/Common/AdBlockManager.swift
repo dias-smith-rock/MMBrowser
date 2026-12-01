@@ -160,18 +160,36 @@ final class AdBlockManager {
 
     private func currentFingerprint() -> String {
         let f = FilterUpdateManager.shared
-        // v2: unless-domain exceptions for Twitter/X first-party consent requests.
-        return "v2-\(f.manifestVersion)-\(f.networkDomains.count)-\(f.cosmeticSelectors.count)"
+        // v4: Meta first-party documents exempt from network blocks (except pure pixels)
+        // + cosmetic unless-domain on Meta hosts. Fixes m.facebook.com white/slow boot.
+        return "v4-\(f.manifestVersion)-\(f.networkDomains.count)-\(f.cosmeticSelectors.count)"
     }
+
+    /// Document hosts where Meta first-party apps must not be content-blocked.
+    private static let metaFirstPartyDocumentDomains = [
+        "*facebook.com", "*fb.com", "*fb.watch", "*messenger.com", "*instagram.com"
+    ]
 
     private static func networkRules() -> [[String: Any]] {
         FilterUpdateManager.shared.networkDomains.map { domain in
             let escaped = domain.replacingOccurrences(of: ".", with: "\\.")
             var trigger: [String: Any] = ["url-filter": ".*\(escaped).*"]
-            // On X/Twitter pages, allow first-party analytics used by the cookie consent flow.
             let lowered = domain.lowercased()
+            var unless = Set<String>()
+            // On X/Twitter pages, allow first-party analytics used by the cookie consent flow.
             if lowered.contains("twitter") || lowered.contains("t.co") {
-                trigger["unless-domain"] = ["*x.com", "*twitter.com", "*t.co", "*twimg.com"]
+                unless.formUnion(["*x.com", "*twitter.com", "*t.co", "*twimg.com"])
+            }
+            // Keep pure Meta pixels blocked even on Facebook; allow everything else on Meta
+            // documents so m.facebook.com CSS/JS/CDN boot is never collateral damage.
+            let isPurePixel =
+                lowered.contains("facebook.com/tr")
+                || lowered.hasPrefix("pixel.facebook")
+            if !isPurePixel {
+                unless.formUnion(metaFirstPartyDocumentDomains)
+            }
+            if !unless.isEmpty {
+                trigger["unless-domain"] = Array(unless).sorted()
             }
             return [
                 "trigger": trigger,
@@ -189,8 +207,12 @@ final class AdBlockManager {
         while i < selectors.count {
             let end = min(i + chunkSize, selectors.count)
             let chunk = Array(selectors[i..<end]).joined(separator: ", ")
+            // Broad cosmetic selectors break Facebook/Instagram class names — skip on Meta.
             rules.append([
-                "trigger": ["url-filter": ".*"] as [String: Any],
+                "trigger": [
+                    "url-filter": ".*",
+                    "unless-domain": metaFirstPartyDocumentDomains
+                ] as [String: Any],
                 "action": [
                     "type": "css-display-none",
                     "selector": chunk

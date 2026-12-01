@@ -113,9 +113,9 @@ Native player used for supported streams (alongside system PiP where applicable)
 
 | Feature | Description |
 | --- | --- |
-| **Web Editor mode** | Enter pick mode from the rich menu / address-bar cleaner bar (“Web Editor”) to customize the current page. |
+| **Web Editor mode** | Enter pick mode from the rich menu (“Web Editor”) to customize the current page. Address bar and toolbar hide; the Web Editor bar floats and can be dragged freely. |
 | **This site / This page scope** | Choose whether new hide/edit rules apply to the whole site or only the current page URL. |
-| **Element pick & highlight** | Tap page elements to select the smallest practical text/control under the finger (not always the whole row). |
+| **Element pick & highlight** | Tap page elements to select the smallest practical text/control under the finger (not always the whole row). Native button/link actions are blocked while picking so Edit/Delete can run safely. |
 | **Delete (hide element)** | Hide the selected element and save a persistent hide rule (session-only in Private). |
 | **Edit text** | Change the selected element’s visible text; saves a persistent edit rule (session-only in Private) and reapplies on later loads. |
 | **Reset** | Clear Web Editor rules that apply to the current page/site context and reload so the page returns to its original state. |

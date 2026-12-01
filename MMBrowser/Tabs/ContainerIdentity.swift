@@ -250,7 +250,7 @@ enum ContainerTemplate: String, CaseIterable {
                 templateID: rawValue
             )
         case .facebook:
-            // Desktop UA tends to be more reliable for facebook.com / Messenger web logins.
+            // Phone UA matches m.facebook.com / www mobile web and avoids desktop↔mobile bounce on iPhone.
             return BrowserContainer(
                 id: UUID(),
                 name: displayName,
@@ -266,7 +266,7 @@ enum ContainerTemplate: String, CaseIterable {
                 persistence: .persistent,
                 identity: IdentityProfile(
                     localeIdentifier: "en-US",
-                    userAgentMode: .desktop,
+                    userAgentMode: .mobile,
                     customUserAgent: nil,
                     customProfile: nil,
                     stripTrackingParams: true

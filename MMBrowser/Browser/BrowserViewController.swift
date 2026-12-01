@@ -105,6 +105,7 @@ final class BrowserViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        addressBar.relayoutCleanerFloatingBarIfNeeded()
         // iPhone Duo fold/unfold and Split View resize the scene mid-session.
         let size = CGSize(width: view.bounds.width.rounded(), height: view.bounds.height.rounded())
         guard size != lastPipHostLayoutSize else { return }
@@ -120,9 +121,11 @@ final class BrowserViewController: UIViewController {
         super.viewWillTransition(to: size, with: coordinator)
         coordinator.animate(alongsideTransition: { [weak self] _ in
             self?.updateWebChromeContentInset()
+            self?.addressBar.relayoutCleanerFloatingBarIfNeeded()
             CustomPipController.shared.relayoutForHostBoundsChange()
         }, completion: { [weak self] _ in
             self?.updateWebChromeContentInset()
+            self?.addressBar.relayoutCleanerFloatingBarIfNeeded()
             CustomPipController.shared.relayoutForHostBoundsChange()
         })
     }
@@ -686,6 +689,7 @@ final class BrowserViewController: UIViewController {
         adjacentTabPreview.clipsToBounds = true
         adjacentTabPreview.isHidden = true
         addressBar.delegate = self
+        addressBar.cleanerOverlayHost = view
         toolbar.delegate = self
         addressSuggestions.delegate = self
 
@@ -1066,7 +1070,7 @@ final class BrowserViewController: UIViewController {
         }
     }
 
-    /// Menu / tools entry: select This site, collapse to capsule, stay until Exit.
+    /// Menu / tools entry: select This site, hide address chrome, float the Web Editor bar.
     private func enterWebCleanerMode() {
         guard let web = tabManager.selectedTab?.webController else {
             Toast.show("No page to clean", from: self)
@@ -1075,13 +1079,36 @@ final class BrowserViewController: UIViewController {
         web.enterPageCleaner(urlOnly: false)
         guard web.isPageCleanerActive else { return }
         addressBar.enterCleanerMode(urlOnly: false)
-        if isChromeCollapsed {
-            applyCompactChromeLayout(true)
-            updateChromeBottomOffset(animated: false)
-            updateWebChromeContentInset()
-            UIView.animate(withDuration: 0.22) { self.view.layoutIfNeeded() }
+        applyWebEditorChromeHidden(true, animated: true)
+    }
+
+    /// Hide bottom chrome while Web Editor floats over the page.
+    private func applyWebEditorChromeHidden(_ hidden: Bool, animated: Bool) {
+        let updates = {
+            if hidden {
+                self.chromeHost.isHidden = true
+                self.chromeHost.isUserInteractionEnabled = false
+                self.chromeHost.alpha = 0
+                self.toolbar.isHidden = true
+                self.toolbar.alpha = 0
+            } else if !self.isImmersiveBrowsing && !self.isBrowserChromeHiddenForHub {
+                self.chromeHost.isHidden = false
+                self.chromeHost.isUserInteractionEnabled = true
+                self.chromeHost.alpha = 1
+                self.toolbar.isHidden = self.isChromeCollapsed
+                self.toolbar.alpha = self.isChromeCollapsed ? 0 : 1
+                self.view.bringSubviewToFront(self.chromeHost)
+            }
+            self.updateWebChromeContentInset()
+        }
+        if animated {
+            UIView.animate(withDuration: 0.22, animations: updates)
         } else {
-            setChromeCollapsed(true, animated: true)
+            updates()
+        }
+        if hidden {
+            addressBar.bringCleanerFloatingBarToFront()
+            addressBar.relayoutCleanerFloatingBarIfNeeded()
         }
     }
 
@@ -2413,18 +2440,21 @@ extension BrowserViewController: AddressBarViewDelegate {
     func addressBarDidChoosePageCleaner(urlOnly: Bool) {
         tabManager.selectedTab?.webController?.enterPageCleaner(urlOnly: urlOnly)
         addressBar.setPageCleanerActive(tabManager.selectedTab?.webController?.isPageCleanerActive == true)
-        // Keep capsule chrome while picking elements.
-        if !isChromeCollapsed {
-            setChromeCollapsed(true, animated: true)
-        } else {
-            applyCompactChromeLayout(true)
-        }
+        applyWebEditorChromeHidden(
+            tabManager.selectedTab?.webController?.isPageCleanerActive == true,
+            animated: true
+        )
     }
 
     func addressBarDidExitPageCleaner() {
         tabManager.selectedTab?.webController?.exitPageCleaner()
         addressBar.setPageCleanerActive(false)
+        applyWebEditorChromeHidden(false, animated: false)
         setChromeCollapsed(false, animated: true)
+    }
+
+    func addressBarDidChangeWebEditorActive(_ active: Bool) {
+        applyWebEditorChromeHidden(active, animated: true)
     }
 
     func addressBarDidRequestWebEditorRules() {

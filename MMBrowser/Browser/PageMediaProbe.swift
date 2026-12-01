@@ -656,6 +656,14 @@ final class PageMediaProbe {
 (function() {
   var scheme = (location.protocol || '').toLowerCase();
   if (scheme !== 'http:' && scheme !== 'https:') return;
+  try {
+    var __mh = (location.hostname || '').toLowerCase();
+    if (__mh === 'facebook.com' || __mh.indexOf('.facebook.com') !== -1
+        || __mh === 'fb.com' || __mh.indexOf('.fb.com') !== -1
+        || __mh === 'fb.watch' || __mh.indexOf('messenger.com') !== -1) {
+      return;
+    }
+  } catch (eMeta) {}
   if (window.__mmPageMediaInstalled) return;
   window.__mmPageMediaInstalled = true;
 

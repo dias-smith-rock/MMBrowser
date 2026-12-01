@@ -39,9 +39,11 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         source: """
         (function() {
           var h = (location.hostname || '').toLowerCase();
-          if (h === 'youtu.be' || h === 'b23.tv'
+          if (h === 'youtu.be' || h === 'b23.tv' || h === 'fb.watch' || h === 'fb.com'
               || h.indexOf('youtube.com') !== -1 || h.indexOf('youtube-nocookie.com') !== -1
-              || h.indexOf('bilibili.com') !== -1 || h.indexOf('bilibili.tv') !== -1) {
+              || h.indexOf('bilibili.com') !== -1 || h.indexOf('bilibili.tv') !== -1
+              || h.indexOf('facebook.com') !== -1 || h.indexOf('messenger.com') !== -1
+              || h.indexOf('.fb.com') !== -1) {
             return;
           }
           function unlock() {
@@ -236,6 +238,14 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     private static func isBilibiliVideoURL(_ url: URL?) -> Bool {
         guard isViewportFragileHost(url), let path = url?.path else { return false }
         return path.contains("/video/")
+    }
+
+    /// Facebook / Messenger mobile web — avoid first-navigation cancel+reload and viewport thrash.
+    static func isMetaSocialHost(_ url: URL?) -> Bool {
+        guard let host = url?.host?.lowercased() else { return false }
+        if host == "fb.com" || host == "fb.watch" || host.hasSuffix(".fb.com") { return true }
+        if host.contains("facebook.com") || host.contains("messenger.com") { return true }
+        return false
     }
 
     private(set) var webView: WKWebView?
@@ -896,7 +906,10 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 ucc.addUserScript(MediaPlaybackSupport.mediaUserScript)
             }
         }
-        if !isIncognito, !didInstallPageMediaScript, PageMediaProbe.isEligiblePage(url) {
+        if !isIncognito,
+           !didInstallPageMediaScript,
+           PageMediaProbe.isEligiblePage(url),
+           !Self.isMetaSocialHost(url) {
             didInstallPageMediaScript = true
             ucc.addUserScript(PageMediaProbe.userScript)
             // If the document is already loaded, user scripts alone won't run until next navigation.
@@ -1116,6 +1129,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         let wasActive = isPageCleanerActive
         isPageCleanerActive = true
         if let webView = webView {
+            setWebEditorLongPressEnabled(false, on: webView)
             PageCleanerManager.setPickMode(enabled: true, on: webView)
         }
         if !wasActive {
@@ -1131,11 +1145,27 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         guard isPageCleanerActive else { return }
         if let webView = webView {
             PageCleanerManager.setPickMode(enabled: false, on: webView)
+            setWebEditorLongPressEnabled(true, on: webView)
         }
         cleanerURLOnly = false
         isPageCleanerActive = false
         onPageCleanerActiveChanged?(false)
         AppAnalytics.logWebEditorExit(host: AppAnalytics.privacyHost(webView?.url))
+    }
+
+    /// Suppress WK/UIKit long-press callouts while Web Editor pick mode is active.
+    private func setWebEditorLongPressEnabled(_ enabled: Bool, on webView: WKWebView) {
+        webView.allowsLinkPreview = enabled
+        for gr in webView.gestureRecognizers ?? [] {
+            if gr is UILongPressGestureRecognizer {
+                gr.isEnabled = enabled
+            }
+        }
+        for gr in webView.scrollView.gestureRecognizers ?? [] {
+            if gr is UILongPressGestureRecognizer {
+                gr.isEnabled = enabled
+            }
+        }
     }
 
     func saveReadingList() {
@@ -2524,7 +2554,8 @@ extension WebViewController: WKNavigationDelegate {
 
             // Document-start scripts only apply to loads that begin after they are added.
             // First hit on YouTube / a media host: install then cancel+reload so scripts run.
-            if isMainFrame, ["http", "https"].contains(scheme) {
+            // Skip cancel+reload on Meta (Facebook / Messenger) — it doubles TTFP and white-screens.
+            if isMainFrame, ["http", "https"].contains(scheme), !Self.isMetaSocialHost(url) {
                 let mediaFeaturesOn = AppSettings.pictureInPictureEnabled || AppSettings.backgroundAudioEnabled
                 let needsYouTubeScripts = YouTubeDarkMode.isYouTube(url) && !didInstallYouTubeScripts
                 let needsMediaScript = mediaFeaturesOn
@@ -2732,6 +2763,12 @@ extension WebViewController: WKNavigationDelegate {
             webView.scrollView.zoomScale = 1
             if #available(iOS 14.0, *) { webView.pageZoom = 1.0 }
             scheduleBilibiliStickyPlayerRepair()
+        } else if Self.isMetaSocialHost(webView.url) {
+            // Leave Facebook / Messenger viewport alone — unlock scripts slow first paint.
+            webView.scrollView.minimumZoomScale = 1
+            webView.scrollView.maximumZoomScale = 1
+            webView.scrollView.zoomScale = 1
+            if #available(iOS 14.0, *) { webView.pageZoom = 1.0 }
         } else {
             webView.scrollView.minimumZoomScale = 1
             webView.scrollView.maximumZoomScale = 5

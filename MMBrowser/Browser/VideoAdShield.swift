@@ -43,6 +43,16 @@ enum VideoAdShield {
     (function() {
       if (window.__mmVideoAdShield) return;
       window.__mmVideoAdShield = true;
+      // Never touch Meta first-party pages — skip / iframe sweeps break m.facebook boot.
+      try {
+        var __h = (location.hostname || '').toLowerCase();
+        if (__h === 'facebook.com' || __h.indexOf('.facebook.com') !== -1
+            || __h === 'fb.com' || __h.indexOf('.fb.com') !== -1
+            || __h === 'fb.watch' || __h.indexOf('messenger.com') !== -1
+            || __h.indexOf('instagram.com') !== -1) {
+          return;
+        }
+      } catch (eMeta) {}
 
       var AD_HOST_RE = /(exoclick|juicyads|jads\.co|trafficjunky|popads|popcash|hilltopads|adsterra|tsyndicate|clickadu|trafficfactory|plugrush|onclickads|onclickmax|propellerads|propellerclick|realsrv|adsbookie|twinred|adxpansion|abertona)/i;
       var SKIP_TEXT_RE = /^(skip(\s*ad)?|skip\s*advertisement|close\s*ad)$/i;

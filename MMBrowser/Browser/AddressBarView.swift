@@ -28,6 +28,8 @@ protocol AddressBarViewDelegate: AnyObject {
     func addressBarDidTapCompactExpand()
     /// Cleaner mode bar visibility changed — host should grow/shrink chrome height.
     func addressBarDidChangeCleanerMenuVisible(_ visible: Bool, extraHeight: CGFloat)
+    /// Web Editor pick mode started/stopped — host should hide browser chrome while floating.
+    func addressBarDidChangeWebEditorActive(_ active: Bool)
 }
 
 final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDelegate {
@@ -74,6 +76,14 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
     private var containerCenterYConstraint: Constraint?
     private var dismissTap: UITapGestureRecognizer?
     private static let cleanerMenuOccupiedHeight: CGFloat = 58
+    private static let cleanerFloatingBarHeight: CGFloat = 52
+    /// Host view for the free-floating Web Editor bar (typically the browser root view).
+    weak var cleanerOverlayHost: UIView?
+    private var cleanerPan: UIPanGestureRecognizer?
+    private var cleanerPanStartCenter: CGPoint = .zero
+    /// Remembered center in overlay coordinates while Web Editor stays active.
+    private var cleanerDragCenter: CGPoint?
+    private var isCleanerDragging = false
     private var tabSwipe: UIPanGestureRecognizer?
     private let swipeClip = UIView()
     private let peekLabel = UILabel()
@@ -481,6 +491,14 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
         }
         cleanerExitChip.setContentHuggingPriority(.required, for: .horizontal)
         cleanerExitChip.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleCleanerPan(_:)))
+        pan.delegate = self
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        cleanerMenuContainer.addGestureRecognizer(pan)
+        cleanerPan = pan
+        cleanerMenuContainer.isUserInteractionEnabled = true
     }
 
     private func styleBubbleContainer(_ view: UIView) {
@@ -771,15 +789,21 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
     /// Enter cleaner mode with a preselected scope (`urlOnly: false` = This site).
     func enterCleanerMode(urlOnly: Bool) {
         textField.resignFirstResponder()
+        let wasActive = isPageCleanerActive
         cleanerURLOnly = urlOnly
         isPageCleanerActive = true
         compactExpandTap?.isEnabled = false
         updateCleanerChipSelection()
         setCleanerMenuVisible(true)
         removeDismissTap()
+        mountCleanerFloatingBar()
+        if !wasActive {
+            delegate?.addressBarDidChangeWebEditorActive(true)
+        }
     }
 
     func setPageCleanerActive(_ active: Bool) {
+        let wasActive = isPageCleanerActive
         isPageCleanerActive = active
         if active {
             if cleanerURLOnly == nil {
@@ -789,14 +813,19 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
             updateCleanerChipSelection()
             setCleanerMenuVisible(true)
             removeDismissTap()
+            mountCleanerFloatingBar()
         } else {
             cleanerURLOnly = nil
             updateCleanerChipSelection()
             compactExpandTap?.isEnabled = isCompact
+            unmountCleanerFloatingBar()
             // Force-hide even though hideCleanerMenu() no-ops while active.
             if cleanerMenuVisible {
                 setCleanerMenuVisible(false)
             }
+        }
+        if wasActive != active {
+            delegate?.addressBarDidChangeWebEditorActive(active)
         }
     }
 
@@ -1333,6 +1362,9 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
             }
             return !isPageCleanerActive
         }
+        if gestureRecognizer === cleanerPan {
+            return true
+        }
         if gestureRecognizer === tabSwipe {
             if view === backButton || view.isDescendant(of: backButton) { return false }
             if view === forwardButton || view.isDescendant(of: forwardButton) { return false }
@@ -1354,6 +1386,12 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === cleanerPan,
+           let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            guard isPageCleanerActive else { return false }
+            let t = pan.translation(in: cleanerMenuContainer)
+            return hypot(t.x, t.y) > 3
+        }
         guard gestureRecognizer === tabSwipe,
               let pan = gestureRecognizer as? UIPanGestureRecognizer else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
@@ -1397,8 +1435,12 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
         let wasVisible = cleanerMenuVisible
         cleanerMenuVisible = visible
         cleanerMenuContainer.isHidden = false
-        bringSubviewToFront(cleanerMenuContainer)
-        applyCleanerMenuLayout(visible: visible)
+        if isPageCleanerActive {
+            mountCleanerFloatingBar()
+        } else {
+            bringSubviewToFront(cleanerMenuContainer)
+            applyCleanerMenuLayout(visible: visible)
+        }
 
         if visible {
             // Outside dismiss never ends an active cleaner session — only Exit does.
@@ -1411,7 +1453,8 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
             removeDismissTap()
         }
 
-        let extra = visible ? Self.cleanerMenuOccupiedHeight : 0
+        // Floating Web Editor bar does not grow address-bar chrome (address pill is hidden).
+        let extra = (visible && !isPageCleanerActive) ? Self.cleanerMenuOccupiedHeight : 0
         cleanerMenuExtraHeight = extra
         if wasVisible != visible {
             delegate?.addressBarDidChangeCleanerMenuVisible(visible, extraHeight: extra)
@@ -1419,7 +1462,11 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
 
         UIView.animate(withDuration: 0.18, animations: {
             self.cleanerMenuContainer.alpha = visible ? 1 : 0
-            self.cleanerMenuContainer.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 6)
+            if !self.isPageCleanerActive {
+                self.cleanerMenuContainer.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 6)
+            } else {
+                self.cleanerMenuContainer.transform = .identity
+            }
             self.superview?.layoutIfNeeded()
         }, completion: { _ in
             if !visible {
@@ -1430,7 +1477,11 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
     }
 
     private func applyCleanerMenuLayout(visible: Bool, pillWidth: CGFloat? = nil) {
+        // Active Web Editor uses a free-floating overlay — skip in-bar stacking.
+        if isPageCleanerActive, cleanerOverlayHost != nil { return }
+
         let fieldHeight: CGFloat = isCompact ? BrowserTheme.chromeCompactPillHeight : 40
+        cleanerMenuContainer.translatesAutoresizingMaskIntoConstraints = false
         cleanerMenuContainer.snp.remakeConstraints { make in
             if isCompact && visible {
                 // Host card is already inset; chips span the address bar width.
@@ -1465,6 +1516,112 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
                 containerCenterYConstraint = make.centerY.equalToSuperview().constraint
             }
         }
+    }
+
+    /// Keep the floating bar sized after rotation / fold.
+    func relayoutCleanerFloatingBarIfNeeded() {
+        guard !isCleanerDragging else { return }
+        guard isPageCleanerActive, let host = cleanerOverlayHost,
+              cleanerMenuContainer.superview === host else { return }
+        let width = max(host.bounds.width - 32, 200)
+        let height = Self.cleanerFloatingBarHeight
+        let center = cleanerDragCenter ?? cleanerMenuContainer.center
+        cleanerMenuContainer.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        cleanerMenuContainer.center = clampCleanerCenter(center, in: host)
+        cleanerDragCenter = cleanerMenuContainer.center
+    }
+
+    func bringCleanerFloatingBarToFront() {
+        guard let host = cleanerOverlayHost,
+              cleanerMenuContainer.superview === host else { return }
+        host.bringSubviewToFront(cleanerMenuContainer)
+    }
+
+    private func mountCleanerFloatingBar() {
+        guard let host = cleanerOverlayHost else {
+            // Fallback: hide the address pill, keep the bar stacked in chrome.
+            container.isHidden = true
+            container.alpha = 0
+            applyCleanerMenuLayout(visible: true)
+            return
+        }
+
+        container.isHidden = true
+        container.alpha = 0
+        cleanerMenuExtraHeight = 0
+
+        let width = max(host.bounds.width - 32, 200)
+        let height = Self.cleanerFloatingBarHeight
+        if cleanerMenuContainer.superview !== host {
+            host.addSubview(cleanerMenuContainer)
+        }
+        cleanerMenuContainer.snp.removeConstraints()
+        cleanerMenuContainer.translatesAutoresizingMaskIntoConstraints = true
+        cleanerMenuContainer.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        if let saved = cleanerDragCenter, host.bounds.contains(saved) {
+            cleanerMenuContainer.center = clampCleanerCenter(saved, in: host)
+        } else {
+            let defaultCenter = CGPoint(
+                x: host.bounds.midX,
+                y: host.bounds.height - host.safeAreaInsets.bottom - height / 2 - 10
+            )
+            cleanerMenuContainer.center = clampCleanerCenter(defaultCenter, in: host)
+            cleanerDragCenter = cleanerMenuContainer.center
+        }
+        cleanerMenuContainer.isHidden = false
+        cleanerMenuContainer.alpha = 1
+        cleanerMenuContainer.transform = .identity
+        host.bringSubviewToFront(cleanerMenuContainer)
+    }
+
+    private func unmountCleanerFloatingBar() {
+        cleanerDragCenter = nil
+        container.isHidden = false
+        container.alpha = 1
+        cleanerMenuContainer.translatesAutoresizingMaskIntoConstraints = false
+        if cleanerMenuContainer.superview !== self {
+            addSubview(cleanerMenuContainer)
+        }
+        applyCleanerMenuLayout(visible: cleanerMenuVisible)
+        bringSubviewToFront(cleanerMenuContainer)
+    }
+
+    @objc private func handleCleanerPan(_ gesture: UIPanGestureRecognizer) {
+        guard isPageCleanerActive, let host = cleanerMenuContainer.superview else { return }
+        switch gesture.state {
+        case .began:
+            isCleanerDragging = true
+            cleanerPanStartCenter = cleanerMenuContainer.center
+        case .changed:
+            let translation = gesture.translation(in: host)
+            let next = CGPoint(
+                x: cleanerPanStartCenter.x + translation.x,
+                y: cleanerPanStartCenter.y + translation.y
+            )
+            // Follow the finger 1:1 while dragging.
+            let clamped = clampCleanerCenter(next, in: host)
+            cleanerMenuContainer.center = clamped
+            cleanerDragCenter = clamped
+        case .ended, .cancelled, .failed:
+            cleanerDragCenter = cleanerMenuContainer.center
+            isCleanerDragging = false
+        default:
+            break
+        }
+    }
+
+    private func clampCleanerCenter(_ center: CGPoint, in host: UIView) -> CGPoint {
+        let halfW = cleanerMenuContainer.bounds.width / 2
+        let halfH = cleanerMenuContainer.bounds.height / 2
+        let inset = host.safeAreaInsets
+        let minX = inset.left + halfW + 8
+        let maxX = host.bounds.width - inset.right - halfW - 8
+        let minY = inset.top + halfH + 8
+        let maxY = host.bounds.height - inset.bottom - halfH - 8
+        return CGPoint(
+            x: min(max(center.x, minX), max(minX, maxX)),
+            y: min(max(center.y, minY), max(minY, maxY))
+        )
     }
 
     private func installDismissTap() {
