@@ -42,6 +42,8 @@ final class CustomPipController: NSObject {
     private var readyTimeoutWorkItem: DispatchWorkItem?
     private var sleepTimerEndsAt: Date?
     private var sleepTimerWorkItem: DispatchWorkItem?
+    /// Ignores page `userPlay` dismiss while handing YouTube playback to the native player.
+    private var suppressPageUserPlayDismissUntil: Date?
 
     private override init() {
         super.init()
@@ -136,7 +138,51 @@ final class CustomPipController: NSObject {
         return true
     }
 
-    /// Custom AVPlayer PiP cannot play YouTube's protected / DASH googlevideo URLs.
+    /// Starts custom AVPlayer from a pre-resolved YouTube (or other) stream URL.
+    /// Online-only: does not download or cache. Allows googlevideo / HLS for this path only.
+    @discardableResult
+    func startResolvedStream(
+        url: URL,
+        title: String?,
+        headers: [String: String],
+        web: WebViewController,
+        hostView: UIView,
+        completion: ((Bool) -> Void)? = nil
+    ) -> Bool {
+        guard AppSettings.youtubeNativePlayerEnabled || AppSettings.pictureInPictureEnabled else {
+            completion?(false)
+            return false
+        }
+
+        suppressPageUserPlayDismissUntil = Date().addingTimeInterval(4)
+        stop(reason: "restart")
+        hostView.window?.endEditing(true)
+        self.hostView = hostView
+        self.webController = web
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.nowPlayingTitle = (trimmed?.isEmpty == false ? trimmed : nil)
+            ?? web.webView?.title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? "YouTube"
+        self.streamURL = url
+        self.didUserCloseSystemPip = false
+        self.pendingStartCompletion = completion
+        self.didReportStartResult = false
+
+        MediaPlaybackSupport.configureAudioSessionIfNeeded(forceReactivate: true)
+        MediaPlaybackSupport.pauseMediaIfNeeded(in: web.webView, owner: web)
+
+        startPlayer(url: url, headers: headers, hostView: hostView)
+        PipSession.claim(web)
+        scheduleReadyTimeout()
+        PipProbe.log("customPip.resolved.start", [
+            "host": url.host ?? "?",
+            "page": web.webView?.url?.host ?? "?"
+        ])
+        return true
+    }
+
+    /// Custom AVPlayer PiP cannot play YouTube's protected / DASH googlevideo URLs
+    /// discovered via PageMediaProbe — those still fall back to system PiP.
     private static func canUseCustomPlayer(pageURL: URL?, streamURL: URL) -> Bool {
         if YouTubeDarkMode.isYouTube(pageURL) { return false }
         let host = streamURL.host?.lowercased() ?? ""
@@ -167,10 +213,18 @@ final class CustomPipController: NSObject {
         guard next != floatingView.frame else { return }
         floatingView.frame = next
         floatingView.layoutIfNeeded()
+        let sizeToStore: FloatingWindowSize? = videoAspect < 1 ? nil : floatingView.windowSize
+        Self.rememberFloatingLayout(frame: next, size: sizeToStore, in: hostView)
     }
 
     /// User tapped play on a webpage — leave custom float so inline media can take over.
     func dismissForPageUserPlay(from web: WebViewController) {
+        if let until = suppressPageUserPlayDismissUntil, until > Date() {
+            PipProbe.log("customPip.pageUserPlay.suppressed", [
+                "host": web.webView?.url?.host ?? "?"
+            ])
+            return
+        }
         guard mode != .idle else { return }
         let samePage = webController === web
         PipProbe.log("customPip.pageUserPlay", [
@@ -263,8 +317,9 @@ final class CustomPipController: NSObject {
         }
         floating.setSleepTimerEndDate(sleepTimerEndsAt)
         hostView.addSubview(floating)
-        floating.frame = Self.preferredFloatingFrame(aspect: videoAspect, in: hostView)
+        let restored = Self.restoredFloatingFrame(aspect: videoAspect, in: hostView)
         floating.videoAspect = videoAspect
+        floating.applyRememberedLayout(size: restored.size, frame: restored.frame)
         floatingView = floating
         hostView.bringSubviewToFront(floating)
 
@@ -376,9 +431,82 @@ final class CustomPipController: NSObject {
         ])
     }
 
-    enum FloatingWindowSize {
+    enum FloatingWindowSize: String {
         case small
         case large
+    }
+
+    // MARK: - Remembered float layout (persists across sessions)
+
+    private static let rememberedSizeKey = "media.customPip.windowSize"
+    private static let rememberedCenterXKey = "media.customPip.centerXNorm"
+    private static let rememberedCenterYKey = "media.customPip.centerYNorm"
+
+    static var rememberedWindowSize: FloatingWindowSize {
+        get {
+            let raw = UserDefaults.standard.string(forKey: rememberedSizeKey) ?? ""
+            return FloatingWindowSize(rawValue: raw) ?? .small
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: rememberedSizeKey) }
+    }
+
+    /// Normalized center (0…1) in the last host bounds; nil until the user moves/resizes once.
+    static var rememberedCenterNorm: CGPoint? {
+        get {
+            let d = UserDefaults.standard
+            guard d.object(forKey: rememberedCenterXKey) != nil,
+                  d.object(forKey: rememberedCenterYKey) != nil
+            else { return nil }
+            return CGPoint(
+                x: d.double(forKey: rememberedCenterXKey),
+                y: d.double(forKey: rememberedCenterYKey)
+            )
+        }
+        set {
+            let d = UserDefaults.standard
+            if let newValue {
+                d.set(Double(newValue.x), forKey: rememberedCenterXKey)
+                d.set(Double(newValue.y), forKey: rememberedCenterYKey)
+            } else {
+                d.removeObject(forKey: rememberedCenterXKey)
+                d.removeObject(forKey: rememberedCenterYKey)
+            }
+        }
+    }
+
+    static func rememberFloatingLayout(
+        frame: CGRect,
+        size windowSize: FloatingWindowSize?,
+        in hostView: UIView
+    ) {
+        guard hostView.bounds.width > 1, hostView.bounds.height > 1 else { return }
+        if let windowSize {
+            rememberedWindowSize = windowSize
+        }
+        rememberedCenterNorm = CGPoint(
+            x: frame.midX / hostView.bounds.width,
+            y: frame.midY / hostView.bounds.height
+        )
+    }
+
+    static func restoredFloatingFrame(aspect: CGFloat, in hostView: UIView) -> (frame: CGRect, size: FloatingWindowSize) {
+        let size = rememberedWindowSize
+        let center: CGPoint?
+        if let norm = rememberedCenterNorm {
+            center = CGPoint(
+                x: norm.x * hostView.bounds.width,
+                y: norm.y * hostView.bounds.height
+            )
+        } else {
+            center = nil
+        }
+        let frame = preferredFloatingFrame(
+            aspect: aspect,
+            in: hostView,
+            size: size,
+            preservingCenter: center
+        )
+        return (frame, size)
     }
 
     /// Small: compact PiP. Large (landscape only): width = screen − side margins.

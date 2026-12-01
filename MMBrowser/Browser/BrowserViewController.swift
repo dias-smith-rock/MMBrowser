@@ -3520,6 +3520,17 @@ extension BrowserViewController: MenuViewControllerDelegate {
                 Toast.show("No playable video for PiP", from: self)
                 return
             }
+            // YouTube: resolve direct stream → built-in player (online only); else WK PiP.
+            if AppSettings.youtubeNativePlayerEnabled,
+               YouTubeDarkMode.isYouTube(web.webView?.url),
+               !YouTubeDarkMode.isYouTubeMusic(web.webView?.url)
+            {
+                web.attemptYouTubeNativePlayback(reason: "menu.pip", force: true) { [weak self] used in
+                    guard let self, !used else { return }
+                    self.startLegacyPictureInPicture(from: web)
+                }
+                return
+            }
             // Prefer custom floating player when a stream URL is available; otherwise legacy WK PiP.
             // YouTube / unloadable streams return false synchronously → fall through to system PiP.
             if web.pipStreamCandidate != nil {

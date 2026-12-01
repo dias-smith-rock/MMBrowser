@@ -373,6 +373,10 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     private static let pipEntryOriginYKey = "media.pip.button.originY"
     /// Active `window.open` OAuth / GSI popup (must keep opener alive).
     private var authPopup: AuthPopupViewController?
+    /// YouTube native player: in-flight resolve + last handed-off video id (dedupe).
+    private var youtubeNativeResolveTask: Task<Void, Never>?
+    private var youtubeNativeLastVideoId: String?
+    private var youtubeNativeResolveInFlightId: String?
 
     private let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 
@@ -2077,6 +2081,16 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func pipEntryTapped() {
+        if YouTubeDarkMode.isYouTube(webView?.url),
+           !YouTubeDarkMode.isYouTubeMusic(webView?.url),
+           AppSettings.youtubeNativePlayerEnabled
+        {
+            attemptYouTubeNativePlayback(reason: "pipChip", force: true) { [weak self] used in
+                guard let self, !used else { return }
+                self.enterPictureInPictureFromUserAction(showFailureToast: false, completion: nil)
+            }
+            return
+        }
         if pipStreamCandidate != nil,
            let hostView = parent?.view ?? view.window {
             let started = CustomPipController.shared.startFromUserAction(
@@ -2232,8 +2246,119 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
 
         if event == "playing" || event == "play" {
             _ = pageMediaProbe.notePlaying(pageURL: pageURL, statusID: statusID, currentSrc: currentSrc)
+            maybeHandoffYouTubeToNativePlayer(reason: "pageMedia.\(event)")
         }
         // Auto toast disabled — Save / Watch Later are user-triggered.
+    }
+
+    /// Auto handoff when a YouTube watch/Shorts video starts playing in the page.
+    private func maybeHandoffYouTubeToNativePlayer(reason: String) {
+        guard AppSettings.youtubeNativePlayerEnabled else { return }
+        guard YouTubeDarkMode.isYouTube(webView?.url),
+              !YouTubeDarkMode.isYouTubeMusic(webView?.url)
+        else { return }
+        attemptYouTubeNativePlayback(reason: reason, force: false, completion: nil)
+    }
+
+    /// Resolves a YouTube stream and opens the built-in player (online only, no cache).
+    /// - Parameters:
+    ///   - force: When true (PiP chip / menu), re-resolve even if the same video was handed off.
+    ///   - completion: `true` when custom player start was accepted.
+    func attemptYouTubeNativePlayback(
+        reason: String,
+        force: Bool,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        guard AppSettings.youtubeNativePlayerEnabled else {
+            completion?(false)
+            return
+        }
+        guard let pageURL = webView?.url,
+              YouTubeDarkMode.isYouTube(pageURL),
+              !YouTubeDarkMode.isYouTubeMusic(pageURL)
+        else {
+            completion?(false)
+            return
+        }
+        guard let videoId = YouTubeStreamResolver.videoId(from: pageURL) else {
+            PipProbe.log("ytNative.skip", ["why": "noVideoId", "reason": reason])
+            completion?(false)
+            return
+        }
+        if !force,
+           youtubeNativeLastVideoId == videoId,
+           CustomPipController.shared.isActive
+        {
+            completion?(true)
+            return
+        }
+        if youtubeNativeResolveInFlightId == videoId {
+            PipProbe.log("ytNative.skip", ["why": "inflight", "id": videoId, "reason": reason])
+            // Keep completion for force paths that need a result — attach not supported; fail open.
+            if force { /* fall through to replace task */ } else {
+                completion?(false)
+                return
+            }
+        }
+
+        youtubeNativeResolveInFlightId = videoId
+        youtubeNativeResolveTask?.cancel()
+        PipProbe.log("ytNative.resolve.begin", ["id": videoId, "reason": reason, "force": force])
+
+        let hostView = parent?.view ?? view.window
+        youtubeNativeResolveTask = Task { @MainActor [weak self] in
+            guard let self else {
+                completion?(false)
+                return
+            }
+            defer {
+                if self.youtubeNativeResolveInFlightId == videoId {
+                    self.youtubeNativeResolveInFlightId = nil
+                }
+            }
+            do {
+                let playback = try await YouTubeStreamResolver.resolve(videoId: videoId)
+                guard !Task.isCancelled else {
+                    completion?(false)
+                    return
+                }
+                guard let streamURL = playback.preferredStreamURL(preferVideo: true)
+                    ?? playback.preferredStreamURL(preferVideo: false)
+                else {
+                    PipProbe.log("ytNative.resolve.miss", ["id": videoId, "why": "noURL"])
+                    completion?(false)
+                    return
+                }
+                guard let hostView else {
+                    completion?(false)
+                    return
+                }
+                self.youtubeNativeLastVideoId = videoId
+                let started = CustomPipController.shared.startResolvedStream(
+                    url: streamURL,
+                    title: playback.title,
+                    headers: YouTubeStreamResolver.streamPlaybackHeaders,
+                    web: self,
+                    hostView: hostView
+                ) { used in
+                    completion?(used)
+                }
+                if !started {
+                    completion?(false)
+                }
+                PipProbe.log("ytNative.resolve.ok", [
+                    "id": videoId,
+                    "host": streamURL.host ?? "?",
+                    "started": started
+                ])
+            } catch {
+                PipProbe.log("ytNative.resolve.fail", [
+                    "id": videoId,
+                    "err": error.localizedDescription
+                ])
+                completion?(false)
+            }
+        }
     }
 
     /// Starts a cookie-aware download for the best offline candidate (progressive MP4, else HLS).
@@ -2321,6 +2446,15 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     MediaPlaybackSupport.configureAudioSessionIfNeeded()
+                    if AppSettings.youtubeNativePlayerEnabled,
+                       YouTubeDarkMode.isYouTube(self.webView?.url),
+                       !YouTubeDarkMode.isYouTubeMusic(self.webView?.url)
+                    {
+                        // Handoff to built-in player instead of yielding to the in-page player.
+                        self.attemptYouTubeNativePlayback(reason: "userPlay", force: false, completion: nil)
+                        PipSession.handleTrustedUserPlay(from: self)
+                        return
+                    }
                     // Trusted page play exits custom float so inline video can take over.
                     CustomPipController.shared.dismissForPageUserPlay(from: self)
                     PipSession.handleTrustedUserPlay(from: self)
@@ -2788,6 +2922,12 @@ extension WebViewController: WKNavigationDelegate {
             pageMediaProbe.reset()
             if !stayingOnPage {
                 pageMediaProbe.clearSessionOffers()
+            }
+            let ytId = YouTubeStreamResolver.videoId(from: webView.url)
+            if ytId != youtubeNativeLastVideoId {
+                youtubeNativeResolveTask?.cancel()
+                youtubeNativeResolveInFlightId = nil
+                youtubeNativeLastVideoId = nil
             }
         }
         desktopUAHintGeneration += 1

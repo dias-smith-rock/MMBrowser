@@ -517,6 +517,13 @@ final class CustomPipFloatingView: UIView {
         applyWindowSize(animated: animated && (sizeChanged || videoAspect >= 1))
     }
 
+    /// Apply persisted size/frame without rewriting the remembered layout.
+    func applyRememberedLayout(size: CustomPipController.FloatingWindowSize, frame: CGRect) {
+        windowSize = videoAspect < 1 ? .small : size
+        self.frame = frame
+        layoutIfNeeded()
+    }
+
     func applyWindowSize(animated: Bool) {
         guard let superview, !isDocked else { return }
         if videoAspect < 1 { windowSize = .small }
@@ -530,6 +537,9 @@ final class CustomPipFloatingView: UIView {
             self.frame = next
             self.layoutIfNeeded()
         }
+        let finish = { [weak self] in
+            self?.rememberLayoutIfNeeded()
+        }
         if animated {
             UIView.animate(
                 withDuration: 0.42,
@@ -537,12 +547,25 @@ final class CustomPipFloatingView: UIView {
                 usingSpringWithDamping: 0.86,
                 initialSpringVelocity: 0.4,
                 options: [.beginFromCurrentState, .allowUserInteraction],
-                animations: apply
+                animations: apply,
+                completion: { _ in finish() }
             )
         } else {
             apply()
+            finish()
         }
         bumpControls()
+    }
+
+    private func rememberLayoutIfNeeded() {
+        guard let superview, !isDocked else { return }
+        // Portrait chrome is always small — don't overwrite a landscape large preference.
+        let sizeToStore: CustomPipController.FloatingWindowSize? = videoAspect < 1 ? nil : windowSize
+        CustomPipController.rememberFloatingLayout(
+            frame: frame,
+            size: sizeToStore,
+            in: superview
+        )
     }
 
     @objc private func closeTapped() {
@@ -738,12 +761,22 @@ final class CustomPipFloatingView: UIView {
         )
         UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseOut) {
             self.frame = frame
+        } completion: { [weak self] _ in
+            self?.rememberLayoutIfNeeded()
         }
         restoredFrame = frame
+        rememberLayoutIfNeeded()
     }
 
     private func collapseToDock(side: DockSide, in superview: UIView) {
         restoredFrame = frame
+        // Persist the pre-dock float position/size for the next open.
+        let sizeToStore: CustomPipController.FloatingWindowSize? = videoAspect < 1 ? nil : windowSize
+        CustomPipController.rememberFloatingLayout(
+            frame: frame,
+            size: sizeToStore,
+            in: superview
+        )
         dockSide = side
         isDocked = true
         setControlsVisible(false, animated: true)
@@ -821,6 +854,10 @@ final class CustomPipFloatingView: UIView {
             )
         }
 
+        let rememberAfterExpand = { [weak self] in
+            self?.rememberLayoutIfNeeded()
+        }
+
         // Reveal video under the tab, then grow out from the edge.
         mediaClip.isHidden = false
         mediaClip.alpha = 0
@@ -850,6 +887,7 @@ final class CustomPipFloatingView: UIView {
                 options: [.allowUserInteraction, .beginFromCurrentState],
                 animations: apply
             ) { finished in
+                rememberAfterExpand()
                 guard finished || !self.isDocked else { return }
                 self.edgeTab.isHidden = true
                 self.edgeTab.alpha = 1
@@ -864,6 +902,7 @@ final class CustomPipFloatingView: UIView {
             controlsVisible = true
             scheduleHideControls()
             onDockChanged?(false)
+            rememberAfterExpand()
         }
     }
 
@@ -1070,27 +1109,50 @@ private final class GlassSleepButton: UIButton {
     }
 
     typealias Handler = (Action) -> Void
+    private let diameter: CGFloat
 
-    init(diameter: CGFloat = 32) {
+    init(diameter: CGFloat = 40) {
+        self.diameter = diameter
         super.init(frame: .zero)
         isOpaque = false
+        var config = UIButton.Configuration.plain()
+        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+        config.baseForegroundColor = .white
+        configuration = config
         backgroundColor = PipChromeStyle.fill
         clipsToBounds = true
         layer.cornerRadius = diameter / 2
         tintColor = .white
-        snp.makeConstraints { $0.size.equalTo(diameter) }
+        // Keep a true circle — title/image must not stretch width.
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+        setContentHuggingPriority(.required, for: .vertical)
+        snp.makeConstraints { make in
+            make.width.height.equalTo(diameter)
+        }
         showsMenuAsPrimaryAction = true
         setActive(false)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = min(bounds.width, bounds.height) / 2
+    }
+
     func setActive(_ active: Bool) {
         let name = active ? "moon.zzz.fill" : "moon.zzz"
-        setImage(
-            UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)),
-            for: .normal
+        // Fit moon.zzz inside the circle with padding from contentInsets.
+        let pointSize = max(15, diameter * 0.40)
+        var config = configuration ?? .plain()
+        config.image = UIImage(
+            systemName: name,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
         )
+        config.baseForegroundColor = .white
+        configuration = config
     }
 
     func configure(remainingProvider: @escaping () -> TimeInterval?, handler: @escaping Handler) {
@@ -1125,25 +1187,50 @@ private final class GlassSpeedButton: UIButton {
 
     var onRateSelected: ((Float) -> Void)?
     private var currentRate: Float = 1.0
+    private let diameter: CGFloat
 
-    init(diameter: CGFloat = 32) {
+    init(diameter: CGFloat = 40) {
+        self.diameter = diameter
         super.init(frame: .zero)
         isOpaque = false
+        var config = UIButton.Configuration.plain()
+        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4)
+        config.baseForegroundColor = .white
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 11, weight: .bold)
+            out.foregroundColor = .white
+            return out
+        }
+        configuration = config
         backgroundColor = PipChromeStyle.fill
         clipsToBounds = true
         layer.cornerRadius = diameter / 2
-        titleLabel?.font = .systemFont(ofSize: 11, weight: .bold)
-        setTitleColor(.white, for: .normal)
-        snp.makeConstraints { $0.size.equalTo(diameter) }
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+        setContentHuggingPriority(.required, for: .vertical)
+        snp.makeConstraints { make in
+            make.width.height.equalTo(diameter)
+        }
         showsMenuAsPrimaryAction = true
         setRate(1.0, notify: false)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Re-assert circle if Auto Layout briefly changes bounds.
+        layer.cornerRadius = min(bounds.width, bounds.height) / 2
+    }
+
     func setRate(_ rate: Float, notify: Bool) {
         currentRate = rate
-        setTitle(Self.label(for: rate), for: .normal)
+        var config = configuration ?? .plain()
+        config.title = Self.label(for: rate)
+        config.baseForegroundColor = .white
+        configuration = config
         menu = makeMenu()
         if notify { onRateSelected?(rate) }
     }

@@ -84,6 +84,7 @@ Valuable for acquisition, retention, or polish. Listed in full so media, ads, We
 | Feature | Description |
 | --- | --- |
 | **Hide Shorts (Focus Mode)** | Hides YouTube Shorts shelves and redirects Shorts links to reduce distraction. |
+| **Play YouTube in Built-in Player** | Experimental: when a YouTube watch/Shorts video starts (or via PiP entry), resolve a direct stream URL and play it online in the built-in AV player — no file cache/download — to avoid in-page video ads. Falls back to the page player if resolve fails. |
 | **Fewer YouTube Video Ads** | Experimental, best-effort reduction of YouTube in-player ads (pre-roll / mid-roll style payloads). May stop working when YouTube changes; remote kill-switch / script updates supported. |
 | **YouTube video ad auto-skip** | When a skippable ad UI appears, automatically taps the skip control (alongside payload filtering). Part of the YouTube Ad Shield behavior. |
 | **YouTube dark appearance** | Applies a dark look when browsing YouTube. |
@@ -96,7 +97,7 @@ Native player used for supported streams (alongside system PiP where applicable)
 | Feature | Description |
 | --- | --- |
 | **Picture in Picture (system)** | System/WK Picture in Picture for supported web video when enabled in Settings. |
-| **Custom floating player** | In-app floating AV player window over the browser (drag, resize/window sizes, dock to screen edge). |
+| **Custom floating player** | In-app floating AV player window over the browser (drag, resize/window sizes, dock to screen edge). Remembers last float position and small/large size for the next playback. |
 | **Return to page** | Jump back from the floating player to the underlying page. |
 | **Floating play / pause** | Play or pause from the floating chrome. |
 | **Skip back / forward 10s** | Rewind or forward about 10 seconds from floating or fullscreen chrome. |
@@ -205,10 +206,10 @@ Keep a clear **free “aha” path** (enough Spaces + dual-login demo) so market
 
 ## 5. Compliance wording (hooks)
 
-When describing YouTube ad reduction / auto-skip publicly:
+When describing YouTube ad reduction / auto-skip / built-in player publicly:
 
-- Prefer: *Fewer YouTube interruptions*, *best-effort*, *experimental*.
-- Avoid: *ad-free YouTube*, *guaranteed no ads*, *blocks all video ads*.
+- Prefer: *Fewer YouTube interruptions*, *best-effort*, *experimental*, *online playback only (no download)*.
+- Avoid: *ad-free YouTube*, *guaranteed no ads*, *blocks all video ads*, *download YouTube videos*.
 
 When describing the product as ad-free:
 

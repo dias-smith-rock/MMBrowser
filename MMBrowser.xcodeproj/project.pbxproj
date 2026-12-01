@@ -103,6 +103,7 @@
 		C5CC3025D67544A09B52DB05 /* OnboardingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D201F70CA9F44BF2B13F17C2 /* OnboardingViewController.swift */; };
 		C6FE3A5ACA2542BD8010DE3F /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00A238E7FC51408BA0111F44 /* HistoryViewController.swift */; };
 		C718289B0C194FE69766C497 /* YouTubeAdShield.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06A90094244742E9A90F6D53 /* YouTubeAdShield.swift */; };
+		YTSR00BF01010101010101 /* YouTubeStreamResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = YTSR00FR01010101010101 /* YouTubeStreamResolver.swift */; };
 		C7D8E9F0A1B2020304050601 /* AddressBarSuggestionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D8E9F0A1B2020304050602 /* AddressBarSuggestionsView.swift */; };
 		C8E41A2B7F6D4A1E9B3C5D70 /* ScreenshotEditorViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7D30F1A6E5C492D8A2B4C61 /* ScreenshotEditorViewController.swift */; };
 		CBUB00BF01010101010101 /* ChromeBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBUB00FR01010101010101 /* ChromeBubbleView.swift */; };
@@ -219,6 +220,7 @@
 		00A238E7FC51408BA0111F44 /* HistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryViewController.swift; sourceTree = "<group>"; };
 		021143DE7C6A427AB58BAFF7 /* AccountHealthViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountHealthViewController.swift; sourceTree = "<group>"; };
 		06A90094244742E9A90F6D53 /* YouTubeAdShield.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeAdShield.swift; sourceTree = "<group>"; };
+		YTSR00FR01010101010101 /* YouTubeStreamResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeStreamResolver.swift; sourceTree = "<group>"; };
 		0783DF19A0FE4061AF8CB2FF /* FilterUpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterUpdateManager.swift; sourceTree = "<group>"; };
 		094FFB3CDC234AA8BFFC8140 /* BrowserTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserTab.swift; sourceTree = "<group>"; };
 		0B7E0BA721F0467CB355866F /* BrowserViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserViewController.swift; sourceTree = "<group>"; };
@@ -658,6 +660,7 @@
 				XVO0000202020202020202 /* PageMediaProbe.swift */,
 				XHL0000202020202020202 /* MediaHLSOfflinePackager.swift */,
 				06A90094244742E9A90F6D53 /* YouTubeAdShield.swift */,
+				YTSR00FR01010101010101 /* YouTubeStreamResolver.swift */,
 				6EBAB3820B56436C9BF269A0 /* VideoAdShield.swift */,
 				80B4B9A76DFE4E32A1FD3ADD /* YouTubeShortsFocus.swift */,
 			);
@@ -1037,6 +1040,7 @@
 				E926465A783245B4904A71AD /* YouTubeDarkMode.swift in Sources */,
 				2407C85515E24617A4EF10BA /* YouTubeShortsFocus.swift in Sources */,
 				C718289B0C194FE69766C497 /* YouTubeAdShield.swift in Sources */,
+				YTSR00BF01010101010101 /* YouTubeStreamResolver.swift in Sources */,
 				507CD547382648B78025B3EB /* VideoAdShield.swift in Sources */,
 				CPIP00BF01010101010101 /* CustomPipController.swift in Sources */,
 				CPIP00BF01010101010103 /* CustomPipFullscreenViewController.swift in Sources */,

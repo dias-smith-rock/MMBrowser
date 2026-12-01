@@ -44,7 +44,7 @@ final class PlaybackFocusSettingsViewController: UIViewController, UITableViewDa
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section)! {
-        case .focus: return 2
+        case .focus: return 3
         case .media: return 2
         }
     }
@@ -59,7 +59,7 @@ final class PlaybackFocusSettingsViewController: UIViewController, UITableViewDa
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch Section(rawValue: section)! {
         case .focus:
-            return "Fewer YouTube interruptions is best-effort and may stop working when the site changes. Shorts Focus hides Shorts shelves and redirects Shorts links."
+            return "Built-in YouTube playback resolves a stream URL and plays online (no download) to reduce in-page ads. Fewer YouTube Video Ads is a separate page-level filter. Both are best-effort and may stop working when the site changes. Shorts Focus hides Shorts shelves and redirects Shorts links."
         case .media:
             return "Background audio keeps supported video sites playing when you leave the app. Picture in Picture requires system support."
         }
@@ -91,9 +91,14 @@ final class PlaybackFocusSettingsViewController: UIViewController, UITableViewDa
                 cell.detailTextLabel?.text = "Focus Mode — hide shelves and redirect Shorts".l10n
                 cell.selectionStyle = .none
                 cell.accessoryView = makeSwitch(on: AppSettings.hideShortsEnabled, action: #selector(shortsChanged(_:)))
+            } else if indexPath.row == 1 {
+                cell.textLabel?.text = "Play YouTube in Built-in Player".l10n
+                cell.detailTextLabel?.text = "Online stream · no download · fewer page ads".l10n
+                cell.selectionStyle = .none
+                cell.accessoryView = makeSwitch(on: AppSettings.youtubeNativePlayerEnabled, action: #selector(ytNativeChanged(_:)))
             } else {
                 cell.textLabel?.text = "Fewer YouTube Video Ads".l10n
-                cell.detailTextLabel?.text = "Experimental · best-effort".l10n
+                cell.detailTextLabel?.text = "Experimental · best-effort page filter".l10n
                 cell.selectionStyle = .none
                 cell.accessoryView = makeSwitch(on: AppSettings.youtubeAdShieldEnabled, action: #selector(ytShieldChanged(_:)))
             }
@@ -121,6 +126,12 @@ final class PlaybackFocusSettingsViewController: UIViewController, UITableViewDa
         AppSettings.hideShortsEnabled = sw.isOn
         AppAnalytics.logSettingsToggle(setting: "hide_shorts", enabled: sw.isOn)
         Toast.show(sw.isOn ? "Shorts Focus on" : "Shorts Focus off", from: self)
+    }
+
+    @objc private func ytNativeChanged(_ sw: UISwitch) {
+        AppSettings.youtubeNativePlayerEnabled = sw.isOn
+        AppAnalytics.logSettingsToggle(setting: "youtube_native_player", enabled: sw.isOn)
+        Toast.show(sw.isOn ? "YouTube built-in player on" : "YouTube built-in player off", from: self)
     }
 
     @objc private func ytShieldChanged(_ sw: UISwitch) {
