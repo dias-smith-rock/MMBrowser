@@ -14,13 +14,9 @@ enum PlatformSupport {
     }
 
     static var supportsSystemPictureInPicture: Bool {
-        #if targetEnvironment(macCatalyst)
-        // System PiP APIs exist but behave poorly in many Catalyst builds — prefer in-window float.
-        return false
-        #else
+        guard MacMVPFlags.systemPictureInPictureEnabled else { return false }
         if ProcessInfo.processInfo.isiOSAppOnMac { return false }
         return true
-        #endif
     }
 
     static var supportsScreenBrightnessGestures: Bool {

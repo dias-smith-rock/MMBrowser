@@ -26,4 +26,19 @@ post_install do |installer|
       config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '14.0'
     end
   end
+
+  # GoogleAdsOnDeviceConversion has no Mac Catalyst slice. Keep it for iOS only.
+  Dir.glob(File.join(installer.sandbox.root, 'Target Support Files/Pods-MMBrowser/*.xcconfig')).each do |path|
+    contents = File.read(path)
+    next unless contents.include?('GoogleAdsOnDeviceConversion') || contents.include?('OTHER_LDFLAGS')
+
+    patched = contents.gsub(/-framework "GoogleAdsOnDeviceConversion"/, '')
+    unless patched.include?('OTHER_LDFLAGS[sdk=iphoneos*]')
+      patched << "\nOTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -framework \"GoogleAdsOnDeviceConversion\"\n"
+      patched << "OTHER_LDFLAGS[sdk=iphonesimulator*] = $(inherited) -framework \"GoogleAdsOnDeviceConversion\"\n"
+    end
+    next if patched == contents
+    File.write(path, patched)
+    puts "[Podfile] GoogleAdsOnDeviceConversion → iOS-only link flags (#{File.basename(path)})"
+  end
 end

@@ -12,7 +12,12 @@ enum AppTrackingAuthorization {
 
     /// Shows the system ATT prompt once when status is still `notDetermined`.
     /// Call after the first interactive UI is on screen (e.g. `sceneDidBecomeActive`).
+    /// Skipped on Mac Catalyst (MVP: no ads / tracking prompts).
     static func requestIfNeeded(completion: ((ATTrackingManager.AuthorizationStatus) -> Void)? = nil) {
+        #if targetEnvironment(macCatalyst)
+        completion?(.denied)
+        return
+        #else
         guard #available(iOS 14, *) else {
             completion?(.authorized)
             return
@@ -41,5 +46,6 @@ enum AppTrackingAuthorization {
                 }
             }
         }
+        #endif
     }
 }

@@ -99,8 +99,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 browser.handleIncomingURL(url)
             }
         }
-        // ATT system prompt — requires active UI; only shows while status is notDetermined.
-        AppTrackingAuthorization.requestIfNeeded()
+        // ATT is iOS-only (Mac MVP has no ads / tracking prompts).
+        if MacMVPFlags.adsEnabled {
+            AppTrackingAuthorization.requestIfNeeded()
+        }
     }
 
     func sceneWillResignActive(_ scene: UIScene) {}
