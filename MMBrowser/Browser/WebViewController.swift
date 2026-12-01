@@ -24,6 +24,14 @@ extension WebViewControllerDelegate {
     func webViewController(_ controller: WebViewController, didOfferOfflineVideo candidate: PageMediaCandidate) {}
 }
 
+/// One row in the long-press Back history menu.
+struct BackHistoryMenuItem {
+    let title: String
+    let url: URL
+    let historyIndex: Int?
+    let wkItem: WKBackForwardListItem?
+}
+
 final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     weak var delegate: WebViewControllerDelegate?
     /// Optional Split View / embed hooks (do not replace `delegate`).
@@ -957,6 +965,89 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             load(url: url)
             publishNavigationState()
         }
+    }
+
+    /// Entries for the long-press Back menu (most recent first).
+    func backHistoryMenuItems() -> [BackHistoryMenuItem] {
+        if let hist = navigationHistory, hist.canGoBack {
+            // backList can repeat the same URL; uniquingKeysWith keeps the newest title.
+            let wkTitles = Dictionary(
+                (webView?.backForwardList.backList ?? []).compactMap { item -> (String, String)? in
+                    let key = item.url.absoluteString
+                    let title = (item.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !title.isEmpty else { return nil }
+                    return (key, title)
+                },
+                uniquingKeysWith: { _, newest in newest }
+            )
+            return hist.backListEntries().map { entry in
+                let title = wkTitles[entry.url.absoluteString]
+                    ?? Self.backHistoryDisplayTitle(for: entry.url)
+                return BackHistoryMenuItem(
+                    title: title,
+                    url: entry.url,
+                    historyIndex: entry.index,
+                    wkItem: nil
+                )
+            }
+        }
+        let backList = webView?.backForwardList.backList ?? []
+        return backList.reversed().map { item in
+            let title = (item.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return BackHistoryMenuItem(
+                title: title.isEmpty ? Self.backHistoryDisplayTitle(for: item.url) : title,
+                url: item.url,
+                historyIndex: nil,
+                wkItem: item
+            )
+        }
+    }
+
+    /// Jump to a specific back-history entry from the long-press menu.
+    func goBackInHistory(_ item: BackHistoryMenuItem) {
+        if let idx = item.historyIndex, let url = navigationHistory?.jumpTo(index: idx) {
+            if let wkItem = matchingBackForwardItem(for: url) {
+                navigationHistory?.suppressNextRecord = true
+                webView?.go(to: wkItem)
+            } else {
+                load(url: url)
+            }
+            publishNavigationState()
+            return
+        }
+        if let wkItem = item.wkItem {
+            navigationHistory?.suppressNextRecord = true
+            webView?.go(to: wkItem)
+            publishNavigationState()
+            return
+        }
+        if let wkItem = matchingBackForwardItem(for: item.url) {
+            navigationHistory?.suppressNextRecord = true
+            webView?.go(to: wkItem)
+            publishNavigationState()
+            return
+        }
+        load(url: item.url)
+        publishNavigationState()
+    }
+
+    private func matchingBackForwardItem(for url: URL) -> WKBackForwardListItem? {
+        let key = url.absoluteString
+        return webView?.backForwardList.backList.last(where: { $0.url.absoluteString == key })
+    }
+
+    private static func backHistoryDisplayTitle(for url: URL) -> String {
+        if let host = url.host, !host.isEmpty {
+            let trimmed = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            let path = url.path
+            if path.count > 1 {
+                let shortPath = path.count > 28 ? String(path.prefix(28)) + "…" : path
+                return "\(trimmed)\(shortPath)"
+            }
+            return trimmed
+        }
+        let raw = url.absoluteString
+        return raw.count > 42 ? String(raw.prefix(42)) + "…" : raw
     }
 
     func goForward() {
@@ -3150,6 +3241,18 @@ extension WebViewController: WKUIDelegate {
             authPopup?.dismissPopup()
             authPopup = nil
         }
+    }
+
+    /// Facebook / Instagram / Meet etc. call getUserMedia; missing Info.plist camera/mic strings abort the process.
+    @available(iOS 15.0, *)
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        decisionHandler(.prompt)
     }
 
     @available(iOS 13.0, *)

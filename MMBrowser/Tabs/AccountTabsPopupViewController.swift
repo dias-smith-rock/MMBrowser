@@ -5,6 +5,7 @@ protocol AccountTabsPopupDelegate: AnyObject {
     func accountTabsPopupDidRequestClose()
     func accountTabsPopupDidSelectTab()
     func accountTabsPopupDidRequestNewTab(containerID: UUID)
+    func accountTabsPopupDidRequestOpenURLInSpace(_ url: URL, containerID: UUID)
     func accountTabsPopupDidChangeAccounts()
 }
 
@@ -282,6 +283,12 @@ final class AccountTabsPopupViewController: UIViewController {
         }))
         present(alert, animated: true)
     }
+
+    private func openPageInSpace(tab: BrowserTab, container: BrowserContainer) {
+        guard tab.containerID != container.id else { return }
+        guard let url = tab.url ?? tab.webController?.webView?.url else { return }
+        delegate?.accountTabsPopupDidRequestOpenURLInSpace(url, containerID: container.id)
+    }
 }
 
 extension AccountTabsPopupViewController: UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
@@ -342,9 +349,27 @@ extension AccountTabsPopupViewController: UICollectionViewDataSource, UICollecti
                     self?.confirmMove(tab: tab, to: container)
                 }
             }
-            return UIMenu(title: "", children: [
+            var menus: [UIMenuElement] = [
                 UIMenu(title: "Move to Space", options: .displayInline, children: moveChildren)
-            ])
+            ]
+            let pageURL = tab.url ?? tab.webController?.webView?.url
+            let openChildren = self.tabManager.visibleContainers.compactMap { container -> UIAction? in
+                guard container.id != tab.containerID else { return nil }
+                guard pageURL != nil else { return nil }
+                return UIAction(
+                    title: container.name,
+                    image: UIImage(systemName: "plus.square.on.square")
+                ) { [weak self] _ in
+                    self?.openPageInSpace(tab: tab, container: container)
+                }
+            }
+            if !openChildren.isEmpty {
+                menus.insert(
+                    UIMenu(title: "Open in Space", options: .displayInline, children: openChildren),
+                    at: 0
+                )
+            }
+            return UIMenu(title: "", children: menus)
         }
     }
 }

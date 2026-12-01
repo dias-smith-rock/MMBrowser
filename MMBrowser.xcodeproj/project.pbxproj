@@ -1339,8 +1339,10 @@
 				INFOPLIST_FILE = MMBrowser/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "X Browser";
 				INFOPLIST_KEY_LSMinimumSystemVersion = 14.0;
+				INFOPLIST_KEY_NSCameraUsageDescription = "X Browser needs camera access when a website asks to take a photo or video (for example Facebook).";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "X Browser uses Face ID to unlock the app.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "X Browser uses your location only when Location is set to Current Location and a website requests GPS-like coordinates.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "X Browser needs microphone access when a website asks to record audio or video.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "X Browser needs access to save screenshots to your photo library.";
 				INFOPLIST_KEY_NSUserTrackingUsageDescription = "We use your device’s advertising identifier to measure product analytics and improve X Browser features.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -1382,8 +1384,10 @@
 				INFOPLIST_FILE = MMBrowser/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "X Browser";
 				INFOPLIST_KEY_LSMinimumSystemVersion = 14.0;
+				INFOPLIST_KEY_NSCameraUsageDescription = "X Browser needs camera access when a website asks to take a photo or video (for example Facebook).";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "X Browser uses Face ID to unlock the app.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "X Browser uses your location only when Location is set to Current Location and a website requests GPS-like coordinates.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "X Browser needs microphone access when a website asks to record audio or video.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "X Browser needs access to save screenshots to your photo library.";
 				INFOPLIST_KEY_NSUserTrackingUsageDescription = "We use your device’s advertising identifier to measure product analytics and improve X Browser features.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

@@ -3,6 +3,8 @@ import SnapKit
 
 protocol BottomToolbarViewDelegate: AnyObject {
     func toolbarDidTapBack()
+    /// Long-press Back — show navigable back-history URLs above the address bar.
+    func toolbarDidLongPressBack()
     func toolbarDidTapForward()
     func toolbarDidTapHome()
     func toolbarDidTapNewTab()
@@ -50,6 +52,10 @@ final class BottomToolbarView: UIView {
         configure(menuButton, action: #selector(menuTapped), label: "Menu".l10n)
         configure(pipButton, action: #selector(pipTapped), label: "Picture in Picture".l10n)
         configure(tabsButton, action: #selector(tabsTapped), label: "Tabs".l10n)
+
+        let backLongPress = UILongPressGestureRecognizer(target: self, action: #selector(backLongPressed(_:)))
+        backLongPress.minimumPressDuration = 0.35
+        backButton.addGestureRecognizer(backLongPress)
 
         tabsGlyph.isUserInteractionEnabled = false
         tabsGlyph.layer.borderWidth = 1.6
@@ -188,6 +194,14 @@ final class BottomToolbarView: UIView {
     @objc private func backTapped() {
         delegate?.toolbarDidTapBack()
     }
+
+    @objc private func backLongPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        guard canGoBack else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        delegate?.toolbarDidLongPressBack()
+    }
+
     @objc private func homeOrForwardTapped() {
         if canGoForward {
             delegate?.toolbarDidTapForward()

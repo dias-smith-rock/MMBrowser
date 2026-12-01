@@ -45,6 +45,10 @@ final class BrowserViewController: UIViewController {
     private var pageLoadProgress: Double = 0
     /// Keyboard overlap with this view (from bottom), in view coordinates.
     private var keyboardOverlap: CGFloat = 0
+    private var backHistoryMenuView: UIView?
+    /// Outside tap/pan recognizers that dismiss the Back history menu without blocking page gestures.
+    private var backHistoryDismissGestures: [UIGestureRecognizer] = []
+    private weak var backHistoryObservedScrollView: UIScrollView?
 
     private var didAttemptOnboarding = false
     /// Keeps sticky PiP advancing to the next video while JS timers are throttled in background.
@@ -1329,6 +1333,7 @@ final class BrowserViewController: UIViewController {
 
     private func showSelectedTab() {
         guard let tab = tabManager.selectedTab else { return }
+        dismissBackHistoryMenu()
         // Pause inline media on the tab we're leaving (PiP / YouTube Music keep-alive are skipped).
         if let currentWeb = currentContent as? WebViewController,
            let outgoing = tabManager.tabs.first(where: { $0.webController === currentWeb }),
@@ -1775,6 +1780,7 @@ final class BrowserViewController: UIViewController {
     }
 
     /// Match webpage tabs by normalized URL so `x.com/a` and `x.com/b` stay separate tabs.
+    /// Exact-URL reuse is always scoped to one Space (or Private); other Spaces keep their own copy.
     private func existingWebpageTab(
         matching url: URL,
         incognito: Bool,
@@ -1783,7 +1789,10 @@ final class BrowserViewController: UIViewController {
         let target = Self.normalizedTabURLKey(url)
         return tabManager.tabs.first { tab in
             guard tab.isIncognito == incognito, !tab.isNewTabPage else { return false }
-            if !incognito, let containerID, tab.containerID != containerID { return false }
+            if !incognito {
+                // Never match across Spaces — same URL may exist in Personal and Work together.
+                guard let containerID, tab.containerID == containerID else { return false }
+            }
             guard let tabURL = tab.url ?? tab.webController?.webView?.url else { return false }
             return Self.normalizedTabURLKey(tabURL) == target
         }
@@ -2266,6 +2275,7 @@ extension BrowserViewController: AddressBarViewDelegate {
     }
 
     func addressBarDidBeginEditing() {
+        dismissBackHistoryMenu()
         setChromeCollapsed(false, animated: true)
         // Ensure the field shows the full URL while editing (not a stale compact label).
         if let url = tabManager.selectedTab?.url ?? tabManager.selectedTab?.webController?.webView?.url {
@@ -2643,10 +2653,12 @@ extension BrowserViewController: AddressBarSuggestionsViewDelegate {
 
 extension BrowserViewController: BottomToolbarViewDelegate {
     func toolbarDidTapAccount() {
+        dismissBackHistoryMenu()
         presentTabSwitcher()
     }
 
     func toolbarDidLongPressAccount() {
+        dismissBackHistoryMenu()
         guard let targetID = tabManager.quickSwitchTargetAccountID() else {
             presentAccountSwitcher()
             return
@@ -2655,6 +2667,7 @@ extension BrowserViewController: BottomToolbarViewDelegate {
     }
 
     func toolbarDidTapBack() {
+        dismissBackHistoryMenu()
         // On Home after leaving a page via Home/Back: restore that webpage.
         if tabManager.selectedTab?.isNewTabPage == true,
            let returnID = chromeReturnTabID,
@@ -2684,7 +2697,196 @@ extension BrowserViewController: BottomToolbarViewDelegate {
         openHomeTabPreservingReturn()
     }
 
+    func toolbarDidLongPressBack() {
+        guard let web = tabManager.selectedTab?.webController, web.canGoBack else { return }
+        let items = Array(web.backHistoryMenuItems().prefix(16))
+        guard !items.isEmpty else { return }
+        presentBackHistoryMenu(items)
+    }
+
+    private func presentBackHistoryMenu(_ items: [BackHistoryMenuItem]) {
+        dismissBackHistoryMenu()
+
+        let panel = UIView()
+        panel.backgroundColor = BrowserTheme.elevated
+        panel.layer.cornerRadius = 14
+        panel.layer.cornerCurve = .continuous
+        panel.layer.borderWidth = 1
+        panel.layer.borderColor = UIColor.white.withAlphaComponent(0.12).cgColor
+        panel.layer.shadowColor = UIColor.black.cgColor
+        panel.layer.shadowOpacity = 0.35
+        panel.layer.shadowRadius = 12
+        panel.layer.shadowOffset = CGSize(width: 0, height: 4)
+        panel.clipsToBounds = false
+
+        let scroll = UIScrollView()
+        scroll.showsVerticalScrollIndicator = true
+        scroll.alwaysBounceVertical = false
+        scroll.clipsToBounds = true
+        scroll.layer.cornerRadius = 14
+        scroll.layer.cornerCurve = .continuous
+        panel.addSubview(scroll)
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 0
+        stack.alignment = .fill
+        scroll.addSubview(stack)
+
+        for (idx, item) in items.enumerated() {
+            let row = makeBackHistoryRow(item: item)
+            stack.addArrangedSubview(row)
+            if idx < items.count - 1 {
+                let sep = UIView()
+                sep.backgroundColor = UIColor.white.withAlphaComponent(0.08)
+                sep.snp.makeConstraints { $0.height.equalTo(1 / UIScreen.main.scale) }
+                stack.addArrangedSubview(sep)
+            }
+        }
+
+        view.addSubview(panel)
+        backHistoryMenuView = panel
+
+        let rowHeight: CGFloat = 52
+        let maxHeight = min(CGFloat(items.count) * rowHeight, min(view.bounds.height * 0.45, 320))
+        scroll.snp.makeConstraints { make in
+            make.edges.equalToSuperview()
+        }
+        stack.snp.makeConstraints { make in
+            make.edges.equalTo(scroll.contentLayoutGuide)
+            make.width.equalTo(scroll.frameLayoutGuide)
+        }
+        panel.snp.makeConstraints { make in
+            make.leading.trailing.equalToSuperview().inset(BrowserTheme.chromeCardInset)
+            make.bottom.equalTo(chromeHost.snp.top).offset(-8)
+            make.height.equalTo(maxHeight)
+        }
+
+        installBackHistoryDismissGestures()
+        attachBackHistoryPageScrollDismissal()
+
+        panel.alpha = 0
+        panel.transform = CGAffineTransform(translationX: 0, y: 8)
+        UIView.animate(withDuration: 0.18) {
+            panel.alpha = 1
+            panel.transform = .identity
+        }
+        view.bringSubviewToFront(panel)
+        view.bringSubviewToFront(chromeHost)
+    }
+
+    private func makeBackHistoryRow(item: BackHistoryMenuItem) -> UIView {
+        let row = UIButton(type: .system)
+        row.contentHorizontalAlignment = .leading
+
+        let title = UILabel()
+        title.text = item.title
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        title.textColor = BrowserTheme.textPrimary
+        title.lineBreakMode = .byTruncatingTail
+
+        let subtitle = UILabel()
+        subtitle.text = item.url.absoluteString
+        subtitle.font = .systemFont(ofSize: 12, weight: .regular)
+        subtitle.textColor = BrowserTheme.textSecondary
+        subtitle.lineBreakMode = .byTruncatingMiddle
+
+        let labels = UIStackView(arrangedSubviews: [title, subtitle])
+        labels.axis = .vertical
+        labels.spacing = 2
+        labels.isUserInteractionEnabled = false
+        row.addSubview(labels)
+        labels.snp.makeConstraints { make in
+            make.leading.trailing.equalToSuperview().inset(14)
+            make.centerY.equalToSuperview()
+        }
+        row.snp.makeConstraints { $0.height.equalTo(52) }
+
+        row.addAction(UIAction { [weak self] _ in
+            self?.dismissBackHistoryMenu()
+            self?.tabManager.selectedTab?.webController?.goBackInHistory(item)
+        }, for: .touchUpInside)
+        return row
+    }
+
+    private func installBackHistoryDismissGestures() {
+        removeBackHistoryDismissGestures()
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(backHistoryOutsideInteracted(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(backHistoryOutsideInteracted(_:)))
+        pan.cancelsTouchesInView = false
+        pan.delegate = self
+        pan.maximumNumberOfTouches = 1
+
+        for gesture in [tap as UIGestureRecognizer, pan] {
+            view.addGestureRecognizer(gesture)
+            backHistoryDismissGestures.append(gesture)
+        }
+    }
+
+    private func attachBackHistoryPageScrollDismissal() {
+        detachBackHistoryPageScrollDismissal()
+        guard let scrollView = tabManager.selectedTab?.webController?.webView?.scrollView else { return }
+        scrollView.panGestureRecognizer.addTarget(self, action: #selector(backHistoryPagePanned(_:)))
+        let pageTap = UITapGestureRecognizer(target: self, action: #selector(backHistoryOutsideInteracted(_:)))
+        pageTap.cancelsTouchesInView = false
+        pageTap.delegate = self
+        scrollView.addGestureRecognizer(pageTap)
+        backHistoryDismissGestures.append(pageTap)
+        backHistoryObservedScrollView = scrollView
+    }
+
+    private func detachBackHistoryPageScrollDismissal() {
+        if let scrollView = backHistoryObservedScrollView {
+            scrollView.panGestureRecognizer.removeTarget(self, action: #selector(backHistoryPagePanned(_:)))
+        }
+        backHistoryObservedScrollView = nil
+    }
+
+    private func removeBackHistoryDismissGestures() {
+        detachBackHistoryPageScrollDismissal()
+        for gesture in backHistoryDismissGestures {
+            gesture.view?.removeGestureRecognizer(gesture)
+        }
+        backHistoryDismissGestures.removeAll()
+    }
+
+    @objc private func backHistoryPagePanned(_ gesture: UIPanGestureRecognizer) {
+        guard backHistoryMenuView != nil else { return }
+        guard gesture.state == .began || gesture.state == .changed else { return }
+        dismissBackHistoryMenu()
+    }
+
+    @objc private func backHistoryOutsideInteracted(_ gesture: UIGestureRecognizer) {
+        guard backHistoryMenuView != nil else { return }
+        if gesture is UIPanGestureRecognizer {
+            guard gesture.state == .began else { return }
+        } else {
+            guard gesture.state == .ended else { return }
+        }
+        guard let panel = backHistoryMenuView else { return }
+        let point = gesture.location(in: panel)
+        if panel.point(inside: point, with: nil) { return }
+        dismissBackHistoryMenu()
+    }
+
+    private func dismissBackHistoryMenu() {
+        removeBackHistoryDismissGestures()
+        guard let panel = backHistoryMenuView else { return }
+        backHistoryMenuView = nil
+        UIView.animate(withDuration: 0.15, animations: {
+            panel.alpha = 0
+            panel.transform = CGAffineTransform(translationX: 0, y: 6)
+        }, completion: { _ in
+            panel.removeFromSuperview()
+        })
+    }
+
     func toolbarDidTapForward() {
+        dismissBackHistoryMenu()
         let web = tabManager.selectedTab?.webController
         if web?.canGoForward == true {
             chromeReturnTabID = nil
@@ -2694,6 +2896,7 @@ extension BrowserViewController: BottomToolbarViewDelegate {
     }
 
     func toolbarDidTapHome() {
+        dismissBackHistoryMenu()
         // Remember the current webpage so Back on Home can return to it.
         if let tab = tabManager.selectedTab, !tab.isNewTabPage, tab.url != nil {
             chromeReturnTabID = tab.id
@@ -2706,6 +2909,7 @@ extension BrowserViewController: BottomToolbarViewDelegate {
     }
 
     func toolbarDidTapNewTab() {
+        dismissBackHistoryMenu()
         chromeReturnTabID = nil
         let containerID = tabManager.selectedTab.flatMap { $0.isIncognito ? nil : $0.containerID }
         _ = tabManager.addTab(incognito: false, select: true, containerID: containerID)
@@ -2713,15 +2917,35 @@ extension BrowserViewController: BottomToolbarViewDelegate {
     }
 
     func toolbarDidTapTabs() {
+        dismissBackHistoryMenu()
         presentTabSwitcher()
     }
 
     func toolbarDidTapMenu() {
+        dismissBackHistoryMenu()
         presentMenu()
     }
 
     func toolbarDidTapPictureInPicture() {
+        dismissBackHistoryMenu()
         performMenuAction(.pictureInPicture)
+    }
+}
+
+extension BrowserViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        backHistoryDismissGestures.contains(gestureRecognizer)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard backHistoryDismissGestures.contains(gestureRecognizer) else { return true }
+        guard let panel = backHistoryMenuView else { return false }
+        let point = touch.location(in: panel)
+        // Keep menu row taps / internal scrolling exclusive to the panel.
+        return !panel.point(inside: point, with: nil)
     }
 }
 
@@ -2925,6 +3149,10 @@ extension BrowserViewController: WebViewControllerDelegate {
         // Nested pan path uses offsetY >= 21 even when the root scroller stays at 0.
         let nestedScrollHint = offsetY > 20 && scrollView?.isDragging != true && scrollView?.isDecelerating != true
         guard userScrolling || nestedScrollHint else { return }
+
+        if backHistoryMenuView != nil {
+            dismissBackHistoryMenu()
+        }
 
         // Cleaner mode locks the capsule chrome; scrolling must not expand or end cleaner.
         let cleanerLocked = controller.isPageCleanerActive
@@ -3174,6 +3402,16 @@ extension BrowserViewController: TabSwitcherViewControllerDelegate {
 
     func tabSwitcherDidRequestOpenURLInNewTab(_ url: URL, containerID: UUID?) {
         dismiss(animated: true) {
+            // Reuse only within the destination Space; other Spaces keep their own tab for the same URL.
+            if let existing = self.existingWebpageTab(
+                matching: url,
+                incognito: false,
+                containerID: containerID
+            ) {
+                self.tabManager.selectTab(id: existing.id)
+                self.showSelectedTab()
+                return
+            }
             self.openURLInNewTab(url, incognito: false, containerID: containerID)
         }
     }

@@ -122,6 +122,26 @@ final class TabNavigationHistory: Codable, Equatable {
         return currentURL
     }
 
+    /// Previous pages for the long-press Back menu (most recent first).
+    func backListEntries() -> [(index: Int, url: URL)] {
+        guard index > 0 else { return [] }
+        var out: [(index: Int, url: URL)] = []
+        for i in stride(from: index - 1, through: 0, by: -1) {
+            guard let url = URL(string: urls[i]) else { continue }
+            out.append((index: i, url: url))
+        }
+        return out
+    }
+
+    /// Jump to an earlier entry; entries after it remain as Forward.
+    @discardableResult
+    func jumpTo(index target: Int) -> URL? {
+        guard target >= 0, target < index, target < urls.count else { return nil }
+        index = target
+        suppressNextRecord = true
+        return currentURL
+    }
+
     private func trimIfNeeded() {
         guard urls.count > Self.maxEntries else { return }
         let drop = urls.count - Self.maxEntries

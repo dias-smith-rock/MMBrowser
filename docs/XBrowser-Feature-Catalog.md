@@ -18,7 +18,7 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 
 | Feature | Description |
 | --- | --- |
-| **Spaces** | Separate browsing identities. Each Space keeps its own cookies, site data, history, bookmarks, tabs, Watch Later, Reading List, and passwords so accounts do not mix. |
+| **Spaces** | Separate browsing identities. Each Space keeps its own cookies, site data, history, bookmarks, tabs, Watch Later, Reading List, and passwords so accounts do not mix. The same page URL can stay open in more than one Space at once. |
 | **Space switcher** | Quick switch between Spaces from browser chrome (space chip / account UI) without losing isolation. |
 | **Space Hub / home per Space** | Per-Space home surface with favorites and space-oriented entry points. |
 | **Favorites (per Space)** | Home shortcuts (WhatsApp, Instagram, Facebook, Messenger, Telegram, YouTube) scoped to the active Space. |
@@ -39,7 +39,7 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 
 | Feature | Description |
 | --- | --- |
-| **Tabs** | Open, switch, and manage tabs (including address-bar swipe between page tabs). Distinct page URLs open as separate tabs even on the same domain; an exact URL already open is selected instead. The tab switcher has a Settings button to the right of Add Space. |
+| **Tabs** | Open, switch, and manage tabs (including address-bar swipe between page tabs). Distinct page URLs open as separate tabs even on the same domain; an exact URL already open in the same Space is selected instead (other Spaces keep their own copy). Long-press a tab in the switcher for Move to Space or Open in Space (opens the page in another Space without closing the original). The tab switcher has a Settings button to the right of Add Space. |
 | **Address bar (search / URL)** | Search with the selected engine or open a URL; supports keyboard shortcut chips (e.g. `https://`, `.com`). Page-load progress follows the address-bar / compact-pill border instead of a full-width bar. |
 | **App Tracking Transparency** | On first launch (while authorization is still undecided), shows the system ATT prompt so the user can allow or deny use of the advertising identifier. |
 | **History suggestions** | Address-bar suggestions from recent visits (deduped by site for autocomplete). |
@@ -48,8 +48,10 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 | **Default browser** | Hidden until Apple grants `com.apple.developer.web-browser`. Info.plist registers `http`/`https` (plus `xbrowser`) and opens those links directly in a tab. Custom wallpaper uses the privacy-preserving Photos picker (no `NSPhotoLibraryUsageDescription`); screenshots only use Add-only photo access. When enabled: Settings row, menu/home promo, and a dismissible prompt that opens iPhone Default Apps / app Settings. |
 | **Search engines** | Privacy-friendly (DuckDuckGo) and General groups. One-time picker does not change an existing engine until Continue. |
 | **HTTPS First** | Prefer HTTPS navigation by default; no automatic HTTP fallback. |
+| **Site camera & microphone** | Websites can request camera/microphone (e.g. Facebook Take Photo); the system permission prompt is shown. |
 | **Downloads** | App-wide shared download list (not per Space); unavailable in Private Browsing. Open from the page tools menu (Downloads shortcut) or the app menu. |
 | **Home ↔ page Back restore** | After leaving a webpage via Home (or Back-to-Home), Back on the home screen can return to that page tab. |
+| **Back history menu** | Long-press the toolbar Back button to open a popup above the address bar listing pages you can go back to; tap a row to jump there. |
 
 ### 1.4 Premium (current membership)
 

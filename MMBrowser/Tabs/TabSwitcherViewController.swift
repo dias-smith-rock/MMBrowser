@@ -1129,6 +1129,70 @@ final class TabSwitcherViewController: UIViewController {
         present(alert, animated: true)
     }
 
+    /// Opens the same page in another Space as a new tab; keeps the original tab.
+    private func openPageInSpace(tab: BrowserTab, container: BrowserContainer) {
+        guard tab.containerID != container.id else { return }
+        guard let url = tab.url ?? tab.webController?.webView?.url else { return }
+        if SpaceLockStore.requiresUnlock(container.id) {
+            presentSpaceUnlockThenOpen(url: url, containerID: container.id)
+            return
+        }
+        delegate?.tabSwitcherDidRequestOpenURLInNewTab(url, containerID: container.id)
+    }
+
+    private func presentSpaceUnlockThenOpen(url: URL, containerID: UUID) {
+        let setup = AppLockSetupViewController(
+            mode: .verifySpace(containerID: containerID, action: .unlockSession)
+        )
+        let bridge = SpaceLockSetupBridge { [weak self] success in
+            guard let self else { return }
+            self.spaceLockSetupBridge = nil
+            guard success else { return }
+            self.focusedSpaceID = containerID
+            self.delegate?.tabSwitcherDidRequestOpenURLInNewTab(url, containerID: containerID)
+        }
+        spaceLockSetupBridge = bridge
+        setup.delegate = bridge
+        present(setup, animated: true)
+    }
+
+    private func tabContextMenu(for tab: BrowserTab) -> UIMenu {
+        let moveChildren = tabManager.visibleContainers.map { container in
+            let checked = container.id == tab.containerID
+            return UIAction(
+                title: container.name,
+                image: UIImage(systemName: checked ? "checkmark.circle.fill" : "circle"),
+                state: checked ? .on : .off
+            ) { [weak self] _ in
+                self?.confirmMove(tab: tab, to: container)
+            }
+        }
+
+        var menus: [UIMenuElement] = [
+            UIMenu(title: "Move to Space", options: .displayInline, children: moveChildren)
+        ]
+
+        let pageURL = tab.url ?? tab.webController?.webView?.url
+        let openChildren = tabManager.visibleContainers.compactMap { container -> UIAction? in
+            guard container.id != tab.containerID else { return nil }
+            guard pageURL != nil else { return nil }
+            return UIAction(
+                title: container.name,
+                image: UIImage(systemName: "plus.square.on.square")
+            ) { [weak self] _ in
+                self?.openPageInSpace(tab: tab, container: container)
+            }
+        }
+        if !openChildren.isEmpty {
+            menus.insert(
+                UIMenu(title: "Open in Space", options: .displayInline, children: openChildren),
+                at: 0
+            )
+        }
+
+        return UIMenu(title: "", children: menus)
+    }
+
 }
 
 // MARK: - Collection
@@ -1200,20 +1264,7 @@ extension TabSwitcherViewController: UICollectionViewDataSource, UICollectionVie
         let tab = displayedTabs[indexPath.item]
         guard !tab.isIncognito else { return nil }
         return UIContextMenuConfiguration(identifier: tab.id.uuidString as NSString, previewProvider: nil) { [weak self] _ in
-            guard let self else { return nil }
-            let moveChildren = self.tabManager.visibleContainers.map { container in
-                let checked = container.id == tab.containerID
-                return UIAction(
-                    title: container.name,
-                    image: UIImage(systemName: checked ? "checkmark.circle.fill" : "circle"),
-                    state: checked ? .on : .off
-                ) { [weak self] _ in
-                    self?.confirmMove(tab: tab, to: container)
-                }
-            }
-            return UIMenu(title: "", children: [
-                UIMenu(title: "Move to Space", options: .displayInline, children: moveChildren)
-            ])
+            self?.tabContextMenu(for: tab)
         }
     }
 }
@@ -1389,6 +1440,19 @@ extension TabSwitcherViewController: AccountTabsPopupDelegate {
         dismiss(animated: true) { [weak self] in
             self?.presentedAccountPopup = nil
             self?.delegate?.tabSwitcherDidRequestNewTab(incognito: false, containerID: containerID)
+        }
+    }
+
+    func accountTabsPopupDidRequestOpenURLInSpace(_ url: URL, containerID: UUID) {
+        presentedAccountPopup = nil
+        if SpaceLockStore.requiresUnlock(containerID) {
+            dismiss(animated: true) { [weak self] in
+                self?.presentSpaceUnlockThenOpen(url: url, containerID: containerID)
+            }
+            return
+        }
+        dismiss(animated: true) { [weak self] in
+            self?.delegate?.tabSwitcherDidRequestOpenURLInNewTab(url, containerID: containerID)
         }
     }
 
