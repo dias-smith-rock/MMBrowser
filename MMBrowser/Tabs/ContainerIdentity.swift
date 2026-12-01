@@ -172,7 +172,23 @@ enum ContainerTemplate: String, CaseIterable {
     var suggestedName: String {
         switch self {
         case .custom: return "New Space"
+        case .facebook: return "Facebook · Personal"
         default: return displayName
+        }
+    }
+
+    /// Prefer Personal / Work labels for repeated Facebook Spaces.
+    func suggestedName(existingNames: [String]) -> String {
+        let lower = Set(existingNames.map { $0.lowercased() })
+        switch self {
+        case .facebook:
+            let personal = "Facebook · Personal"
+            let work = "Facebook · Work"
+            if !lower.contains(personal.lowercased()) { return personal }
+            if !lower.contains(work.lowercased()) { return work }
+            return displayName
+        default:
+            return suggestedName
         }
     }
 
@@ -233,7 +249,31 @@ enum ContainerTemplate: String, CaseIterable {
                 ),
                 templateID: rawValue
             )
-        case .instagram, .telegram, .facebook:
+        case .facebook:
+            // Desktop UA tends to be more reliable for facebook.com / Messenger web logins.
+            return BrowserContainer(
+                id: UUID(),
+                name: displayName,
+                sessionID: UUID(),
+                sortIndex: sortIndex,
+                colorIndex: colorIndex,
+                locationMode: .ask,
+                latitude: preset.latitude,
+                longitude: preset.longitude,
+                timeZoneIdentifier: preset.timeZoneIdentifier,
+                locationPresetID: preset.id,
+                pinnedSites: [],
+                persistence: .persistent,
+                identity: IdentityProfile(
+                    localeIdentifier: "en-US",
+                    userAgentMode: .desktop,
+                    customUserAgent: nil,
+                    customProfile: nil,
+                    stripTrackingParams: true
+                ),
+                templateID: rawValue
+            )
+        case .instagram, .telegram:
             return BrowserContainer(
                 id: UUID(),
                 name: displayName,

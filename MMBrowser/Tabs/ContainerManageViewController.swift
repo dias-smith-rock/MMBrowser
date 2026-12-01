@@ -174,12 +174,32 @@ extension ContainerManageViewController: UITableViewDataSource, UITableViewDeleg
         _ tableView: UITableView,
         trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
     ) -> UISwipeActionsConfiguration? {
+        let item = items[indexPath.row]
+        let duplicate = UIContextualAction(style: .normal, title: "Duplicate".l10n) { [weak self] _, _, done in
+            guard let self else { done(false); return }
+            guard PremiumStore.shared.canCreateSpace(currentCount: self.tabManager.containers.count) else {
+                PremiumCoordinator.presentPaywall(from: self, source: "space_limit")
+                done(false)
+                return
+            }
+            guard self.tabManager.duplicateContainer(id: item.id) != nil else {
+                self.presentError("Could not duplicate space.")
+                done(false)
+                return
+            }
+            self.reload()
+            self.delegate?.containerManageDidChange()
+            self.onChanged?()
+            Toast.show("Space duplicated — sign in separately".l10n, from: self)
+            done(true)
+        }
+        duplicate.backgroundColor = BrowserTheme.chromeBlue
         let delete = UIContextualAction(style: .destructive, title: "Delete".l10n) { [weak self] _, _, done in
             guard let self else { done(false); return }
             self.confirmDelete(self.items[indexPath.row])
             done(true)
         }
-        return UISwipeActionsConfiguration(actions: [delete])
+        return UISwipeActionsConfiguration(actions: [delete, duplicate])
     }
 
     func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool { true }

@@ -284,7 +284,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
             case .whatsNew:
                 let alert = UIAlertController(
                     title: "What's New".l10n,
-                    message: "Private by default and isolated by Space. Ads and trackers are blocked, HTTPS First and Global Privacy Control are on, and each Space keeps its own cookies and logins. Not a VPN. YouTube video ads stay best-effort.".l10n,
+                    message: "Private by default and isolated by Space. Use Spaces for two Facebook logins without signing out. Ads and trackers are blocked, HTTPS First and Global Privacy Control are on, and Clear Option stays off by default so logins persist. Not a VPN. YouTube video ads stay best-effort.".l10n,
                     preferredStyle: .alert
                 )
                 alert.addAction(UIAlertAction(title: "OK".l10n, style: .default))

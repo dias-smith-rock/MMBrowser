@@ -204,5 +204,8 @@
   "Clear off": "المسح متوقف",
   "Clear all": "مسح الكل",
   "Clear %d/4": "مسح %d/4",
-  "Close tabs": "إغلاق علامات التبويب"
+  "Close tabs": "إغلاق علامات التبويب",
+  "Add another Facebook Space for a second login": "أضف مساحة Facebook أخرى لتسجيل دخول ثانٍ",
+  "Space duplicated — sign in separately": "تم تكرار المساحة — سجّل الدخول بشكل منفصل",
+  "Duplicate": "تكرار"
 }

@@ -7,18 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		L10NBF01010101010101 /* AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010101 /* AppLanguage.swift */; };
-		L10NBF01010101010102 /* LanguageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010102 /* LanguageManager.swift */; };
-		L10NBF01010101010103 /* LanguageSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010103 /* LanguageSettingsViewController.swift */; };
-		L10NBF01010101010110 /* L10n_zh-Hans.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010110 /* L10n_zh-Hans.json */; };
-		L10NBF01010101010111 /* L10n_zh-Hant.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010111 /* L10n_zh-Hant.json */; };
-		L10NBF01010101010112 /* L10n_es.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010112 /* L10n_es.json */; };
-		L10NBF01010101010113 /* L10n_pt-BR.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010113 /* L10n_pt-BR.json */; };
-		L10NBF01010101010114 /* L10n_ar.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010114 /* L10n_ar.json */; };
-		L10NBF01010101010115 /* L10n_fr.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010115 /* L10n_fr.json */; };
-		L10NBF01010101010116 /* L10n_ko.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010116 /* L10n_ko.json */; };
-		L10NBF01010101010117 /* L10n_ja.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010117 /* L10n_ja.json */; };
-		L10NBF01010101010118 /* L10n_ru.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010118 /* L10n_ru.json */; };
 		05EE9C9F5639484BA9BA6FF2 /* TabManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFE04E67D090450B987F05FB /* TabManager.swift */; };
 		0696A518DA3C4EAF95A48D06 /* DualAccountCompareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BEB93FF23E74A24BDBB00DA /* DualAccountCompareViewController.swift */; };
 		08452A36D3F74BD49D37C472 /* ContainerSiteDataViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84FFAC9E4AEF4A79BC9F8B18 /* ContainerSiteDataViewController.swift */; };
@@ -143,6 +131,18 @@
 		GPCBLD01A2B3C4D5E6F70819 /* GlobalPrivacyControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = GPCFR01A2B3C4D5E6F708190 /* GlobalPrivacyControl.swift */; };
 		HWP00BF01010101010101 /* HomeWallpaper.swift in Sources */ = {isa = PBXBuildFile; fileRef = HWP00FR01010101010101 /* HomeWallpaper.swift */; };
 		HWP00BF01010101010102 /* HomeWallpaperBackdropView.swift in Sources */ = {isa = PBXBuildFile; fileRef = HWP00FR01010101010102 /* HomeWallpaperBackdropView.swift */; };
+		L10NBF01010101010101 /* AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010101 /* AppLanguage.swift */; };
+		L10NBF01010101010102 /* LanguageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010102 /* LanguageManager.swift */; };
+		L10NBF01010101010103 /* LanguageSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010103 /* LanguageSettingsViewController.swift */; };
+		L10NBF01010101010110 /* L10n_zh-Hans.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010110 /* L10n_zh-Hans.json */; };
+		L10NBF01010101010111 /* L10n_zh-Hant.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010111 /* L10n_zh-Hant.json */; };
+		L10NBF01010101010112 /* L10n_es.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010112 /* L10n_es.json */; };
+		L10NBF01010101010113 /* L10n_pt-BR.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010113 /* L10n_pt-BR.json */; };
+		L10NBF01010101010114 /* L10n_ar.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010114 /* L10n_ar.json */; };
+		L10NBF01010101010115 /* L10n_fr.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010115 /* L10n_fr.json */; };
+		L10NBF01010101010116 /* L10n_ko.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010116 /* L10n_ko.json */; };
+		L10NBF01010101010117 /* L10n_ja.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010117 /* L10n_ja.json */; };
+		L10NBF01010101010118 /* L10n_ru.json in Resources */ = {isa = PBXBuildFile; fileRef = L10NFR01010101010118 /* L10n_ru.json */; };
 		PIP0000101010101010101 /* PipProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = PIP0000202020202020202 /* PipProbe.swift */; };
 		PRBLD01A2B3C4D5E6F708191 /* PrivacyRecommendedViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = PRFR01A2B3C4D5E6F7081910 /* PrivacyRecommendedViewController.swift */; };
 		PREM00BF01010101010101 /* PremiumStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = PREM00FR01010101010101 /* PremiumStore.swift */; };
@@ -215,18 +215,6 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		L10NFR01010101010101 /* AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguage.swift; sourceTree = "<group>"; };
-		L10NFR01010101010102 /* LanguageManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanguageManager.swift; sourceTree = "<group>"; };
-		L10NFR01010101010103 /* LanguageSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanguageSettingsViewController.swift; sourceTree = "<group>"; };
-		L10NFR01010101010110 /* L10n_zh-Hans.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_zh-Hans.json; sourceTree = "<group>"; };
-		L10NFR01010101010111 /* L10n_zh-Hant.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_zh-Hant.json; sourceTree = "<group>"; };
-		L10NFR01010101010112 /* L10n_es.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_es.json; sourceTree = "<group>"; };
-		L10NFR01010101010113 /* L10n_pt-BR.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_pt-BR.json; sourceTree = "<group>"; };
-		L10NFR01010101010114 /* L10n_ar.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_ar.json; sourceTree = "<group>"; };
-		L10NFR01010101010115 /* L10n_fr.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_fr.json; sourceTree = "<group>"; };
-		L10NFR01010101010116 /* L10n_ko.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_ko.json; sourceTree = "<group>"; };
-		L10NFR01010101010117 /* L10n_ja.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_ja.json; sourceTree = "<group>"; };
-		L10NFR01010101010118 /* L10n_ru.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_ru.json; sourceTree = "<group>"; };
 		00A238E7FC51408BA0111F44 /* HistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryViewController.swift; sourceTree = "<group>"; };
 		021143DE7C6A427AB58BAFF7 /* AccountHealthViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountHealthViewController.swift; sourceTree = "<group>"; };
 		06A90094244742E9A90F6D53 /* YouTubeAdShield.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeAdShield.swift; sourceTree = "<group>"; };
@@ -355,6 +343,18 @@
 		GPCFR01A2B3C4D5E6F708190 /* GlobalPrivacyControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalPrivacyControl.swift; sourceTree = "<group>"; };
 		HWP00FR01010101010101 /* HomeWallpaper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWallpaper.swift; sourceTree = "<group>"; };
 		HWP00FR01010101010102 /* HomeWallpaperBackdropView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWallpaperBackdropView.swift; sourceTree = "<group>"; };
+		L10NFR01010101010101 /* AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguage.swift; sourceTree = "<group>"; };
+		L10NFR01010101010102 /* LanguageManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanguageManager.swift; sourceTree = "<group>"; };
+		L10NFR01010101010103 /* LanguageSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanguageSettingsViewController.swift; sourceTree = "<group>"; };
+		L10NFR01010101010110 /* L10n_zh-Hans.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "L10n_zh-Hans.json"; sourceTree = "<group>"; };
+		L10NFR01010101010111 /* L10n_zh-Hant.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "L10n_zh-Hant.json"; sourceTree = "<group>"; };
+		L10NFR01010101010112 /* L10n_es.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_es.json; sourceTree = "<group>"; };
+		L10NFR01010101010113 /* L10n_pt-BR.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "L10n_pt-BR.json"; sourceTree = "<group>"; };
+		L10NFR01010101010114 /* L10n_ar.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_ar.json; sourceTree = "<group>"; };
+		L10NFR01010101010115 /* L10n_fr.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_fr.json; sourceTree = "<group>"; };
+		L10NFR01010101010116 /* L10n_ko.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_ko.json; sourceTree = "<group>"; };
+		L10NFR01010101010117 /* L10n_ja.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_ja.json; sourceTree = "<group>"; };
+		L10NFR01010101010118 /* L10n_ru.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = L10n_ru.json; sourceTree = "<group>"; };
 		PIP0000202020202020202 /* PipProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PipProbe.swift; sourceTree = "<group>"; };
 		PREM00FR01010101010101 /* PremiumStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumStore.swift; sourceTree = "<group>"; };
 		PREM00FR01010101010102 /* PremiumCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumCoordinator.swift; sourceTree = "<group>"; };
@@ -423,22 +423,6 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		L10NGRP01010101010101 /* L10n */ = {
-			isa = PBXGroup;
-			children = (
-				L10NFR01010101010110 /* L10n_zh-Hans.json */,
-				L10NFR01010101010111 /* L10n_zh-Hant.json */,
-				L10NFR01010101010112 /* L10n_es.json */,
-				L10NFR01010101010113 /* L10n_pt-BR.json */,
-				L10NFR01010101010114 /* L10n_ar.json */,
-				L10NFR01010101010115 /* L10n_fr.json */,
-				L10NFR01010101010116 /* L10n_ko.json */,
-				L10NFR01010101010117 /* L10n_ja.json */,
-				L10NFR01010101010118 /* L10n_ru.json */,
-			);
-			path = L10n;
-			sourceTree = "<group>";
-		};
 		01E11A63E266468B846C126C /* Downloads */ = {
 			isa = PBXGroup;
 			children = (
@@ -771,6 +755,22 @@
 				FBASEFR01010101010102 /* AppAnalytics.swift */,
 			);
 			path = Firebase;
+			sourceTree = "<group>";
+		};
+		L10NGRP01010101010101 /* L10n */ = {
+			isa = PBXGroup;
+			children = (
+				L10NFR01010101010110 /* L10n_zh-Hans.json */,
+				L10NFR01010101010111 /* L10n_zh-Hant.json */,
+				L10NFR01010101010112 /* L10n_es.json */,
+				L10NFR01010101010113 /* L10n_pt-BR.json */,
+				L10NFR01010101010114 /* L10n_ar.json */,
+				L10NFR01010101010115 /* L10n_fr.json */,
+				L10NFR01010101010116 /* L10n_ko.json */,
+				L10NFR01010101010117 /* L10n_ja.json */,
+				L10NFR01010101010118 /* L10n_ru.json */,
+			);
+			path = L10n;
 			sourceTree = "<group>";
 		};
 		PREM00GRP01010101010101 /* Premium */ = {

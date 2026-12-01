@@ -204,5 +204,8 @@
   "Clear off": "지우기 꺼짐",
   "Clear all": "모두 지우기",
   "Clear %d/4": "지우기 %d/4",
-  "Close tabs": "탭 닫기"
+  "Close tabs": "탭 닫기",
+  "Add another Facebook Space for a second login": "두 번째 로그인을 위해 Facebook Space를 하나 더 추가하세요",
+  "Space duplicated — sign in separately": "스페이스가 복제됨 — 따로 로그인하세요",
+  "Duplicate": "복제"
 }

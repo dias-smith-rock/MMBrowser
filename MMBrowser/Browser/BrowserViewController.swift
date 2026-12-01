@@ -3728,7 +3728,10 @@ extension BrowserViewController: AccountSwitcherViewControllerDelegate {
             currentCount: tabManager.containers.count
         ) { [weak self, weak controller] in
             guard let self, let controller else { return }
-            let name = self.tabManager.uniqueAccountName(base: template.suggestedName)
+            let existingNames = self.tabManager.containers.map(\.name)
+            let name = self.tabManager.uniqueAccountName(
+                base: template.suggestedName(existingNames: existingNames)
+            )
             let draft = template.makeContainer(
                 name: name,
                 sortIndex: self.tabManager.containers.count,
@@ -3739,6 +3742,11 @@ extension BrowserViewController: AccountSwitcherViewControllerDelegate {
                 return
             }
             let homeURL = template.homeURL
+            let offerSecondFacebook = template == .facebook
+                && !self.tabManager.containers.contains(where: {
+                    $0.id != created.id && ($0.templateID == ContainerTemplate.facebook.rawValue
+                        || $0.name.localizedCaseInsensitiveContains("facebook"))
+                })
             controller.dismiss(animated: true) {
                 self.switchToAccountWithFeedback(
                     created.id,
@@ -3749,7 +3757,47 @@ extension BrowserViewController: AccountSwitcherViewControllerDelegate {
                 if let homeURL {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                         self.navigate(to: homeURL)
+                        if offerSecondFacebook {
+                            Toast.show(
+                                "Add another Facebook Space for a second login".l10n,
+                                from: self,
+                                actionTitle: "Add Space".l10n,
+                                action: { [weak self] in
+                                    self?.quickAddSecondFacebookSpace()
+                                },
+                                duration: 4.0
+                            )
+                        }
                     }
+                }
+            }
+        }
+    }
+
+    private func quickAddSecondFacebookSpace() {
+        PremiumCoordinator.ensureCanCreateSpace(
+            from: self,
+            currentCount: tabManager.containers.count
+        ) { [weak self] in
+            guard let self else { return }
+            let template = ContainerTemplate.facebook
+            let existingNames = self.tabManager.containers.map(\.name)
+            let name = self.tabManager.uniqueAccountName(
+                base: template.suggestedName(existingNames: existingNames)
+            )
+            let draft = template.makeContainer(
+                name: name,
+                sortIndex: self.tabManager.containers.count,
+                colorIndex: self.tabManager.containers.count % AccountColor.palette.count
+            )
+            guard let created = self.tabManager.addContainer(draft) else {
+                Toast.show("Could not create space", from: self)
+                return
+            }
+            self.switchToAccountWithFeedback(created.id, subtitle: "Opening Facebook Web…")
+            if let homeURL = template.homeURL {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    self.navigate(to: homeURL)
                 }
             }
         }

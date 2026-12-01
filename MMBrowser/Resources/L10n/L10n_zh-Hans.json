@@ -204,5 +204,8 @@
   "Clear off": "清理关闭",
   "Clear all": "全部清理",
   "Clear %d/4": "清理 %d/4",
-  "Close tabs": "关闭标签页"
+  "Close tabs": "关闭标签页",
+  "Add another Facebook Space for a second login": "再添加一个 Facebook Space 用于第二个登录",
+  "Space duplicated — sign in separately": "空间已复制 — 请分别登录",
+  "Duplicate": "复制"
 }

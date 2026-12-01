@@ -204,5 +204,8 @@
   "Clear off": "Очистка выкл.",
   "Clear all": "Очистить всё",
   "Clear %d/4": "Очистка %d/4",
-  "Close tabs": "Закрыть вкладки"
+  "Close tabs": "Закрыть вкладки",
+  "Add another Facebook Space for a second login": "Добавьте ещё один Facebook Space для второго входа",
+  "Space duplicated — sign in separately": "Пространство скопировано — войдите отдельно",
+  "Duplicate": "Дублировать"
 }

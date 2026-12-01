@@ -38,9 +38,9 @@ enum NavigationDirectory {
         NavigationSite(title: "WhatsApp", urlString: "https://web.whatsapp.com", logoAssetName: "nav_whatsapp"),
         NavigationSite(title: "Instagram", urlString: "https://www.instagram.com", logoAssetName: "nav_instagram"),
         NavigationSite(title: "Facebook", urlString: "https://www.facebook.com", logoAssetName: "nav_facebook"),
+        NavigationSite(title: "Messenger", urlString: "https://www.messenger.com"),
         NavigationSite(title: "Telegram", urlString: "https://web.telegram.org"),
-        NavigationSite(title: "YouTube", urlString: "https://www.youtube.com", logoAssetName: "nav_youtube"),
-        NavigationSite(title: "X", urlString: "https://x.com", logoAssetName: "nav_x")
+        NavigationSite(title: "YouTube", urlString: "https://www.youtube.com", logoAssetName: "nav_youtube")
     ]
 
     static let defaultCategories: [NavigationCategory] = [

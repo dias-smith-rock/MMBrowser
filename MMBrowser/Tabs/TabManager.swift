@@ -123,6 +123,32 @@ final class TabManager {
         return "\(root) \(index)"
     }
 
+    /// Clone a Space’s settings into a new identity (new `sessionID` so logins stay separate).
+    @discardableResult
+    func duplicateContainer(id: UUID) -> BrowserContainer? {
+        guard let source = container(id: id) else { return nil }
+        let name = uniqueAccountName(base: source.name)
+        let colorIndex = containers.count % AccountColor.palette.count
+        let draft = BrowserContainer(
+            id: UUID(),
+            name: name,
+            sessionID: UUID(),
+            sortIndex: 0,
+            colorIndex: colorIndex,
+            customColorHex: source.customColorHex,
+            locationMode: source.locationMode,
+            latitude: source.latitude,
+            longitude: source.longitude,
+            timeZoneIdentifier: source.timeZoneIdentifier,
+            locationPresetID: source.locationPresetID,
+            pinnedSites: source.pinnedSites,
+            persistence: source.persistence,
+            identity: source.identity,
+            templateID: source.templateID
+        )
+        return addContainer(draft)
+    }
+
     func accountColor(for tab: BrowserTab) -> UIColor {
         if let c = container(id: tab.containerID) {
             return AccountColor.color(for: c)

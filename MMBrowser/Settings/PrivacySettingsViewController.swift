@@ -73,7 +73,7 @@ final class PrivacySettingsViewController: UIViewController, UITableViewDataSour
         case .protections:
             return "Filter lists can update when sites change. Protection is best-effort."
         case .data:
-            return "Cookies, cache, history, and bookmarks are stored per Space. Tabs in the same Space share that Space’s data. Cache, cookies, history, and local storage clear when you leave the app unless you turn them off in Clear Option."
+            return "Cookies, cache, history, and bookmarks are stored per Space. Tabs in the same Space share that Space’s data. Clear Option is off by default so logins persist; turn items on there if you want wipe-on-exit."
         case .access:
             return "Location Deny/Spoof only affects GPS-like browser APIs—not your network IP."
         case .learn:

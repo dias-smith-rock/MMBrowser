@@ -204,5 +204,8 @@
   "Clear off": "清除關閉",
   "Clear all": "全部清除",
   "Clear %d/4": "清除 %d/4",
-  "Close tabs": "關閉分頁"
+  "Close tabs": "關閉分頁",
+  "Add another Facebook Space for a second login": "再新增一個 Facebook Space 用於第二個登入",
+  "Space duplicated — sign in separately": "空間已複製 — 請分別登入",
+  "Duplicate": "複製"
 }

@@ -39,7 +39,7 @@ final class PrivacyInfoViewController: UIViewController {
         Removes history and/or website cookies, storage, and caches from this device.
 
         Clear Option
-        Cache, cookies, history, and local storage clear when you leave the app. Close All Tabs on Exit is also on, so you return to one fresh New Tab. Turn any of these off in Clear Option to keep that data.
+        Clear Option is off by default so Spaces stay signed in. You can turn on cache, cookies, history, local storage, or Close All Tabs on Exit in Clear Option if you want wipe-on-exit.
 
         Background Audio & Picture in Picture
         When enabled, supported web video and audio can keep playing after you leave the app or lock the screen. Results depend on the site and iOS media rules.

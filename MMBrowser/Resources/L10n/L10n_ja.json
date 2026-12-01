@@ -204,5 +204,8 @@
   "Clear off": "消去オフ",
   "Clear all": "すべて消去",
   "Clear %d/4": "消去 %d/4",
-  "Close tabs": "タブを閉じる"
+  "Close tabs": "タブを閉じる",
+  "Add another Facebook Space for a second login": "2つ目のログイン用に Facebook Space を追加",
+  "Space duplicated — sign in separately": "スペースを複製しました — 別々にサインインしてください",
+  "Duplicate": "複製"
 }

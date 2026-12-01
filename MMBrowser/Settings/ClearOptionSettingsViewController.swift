@@ -125,9 +125,9 @@ final class ClearOptionSettingsViewController: UIViewController, UITableViewData
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch Section(rawValue: section)! {
         case .autoClear:
-            return "Cache, Cookies, History, and Local Storage are on by default. Only selected items are removed when you leave the app. Turning Cookies or Local Storage on clears them for every Space immediately."
+            return "All auto-clear items are off by default so Spaces (WhatsApp, Facebook, and more) stay signed in. Only items you turn on are removed when you leave the app. Turning Cookies or Local Storage on signs you out of every Space and clears them immediately."
         case .session:
-            return "Close All Tabs on Exit is on by default and resets to a single New Tab when you background the app. Active Background Tabs keeps WebViews only for the most recently used tabs (default 3); older tabs stay listed and reload when you open them again."
+            return "Close All Tabs on Exit is off by default so your Space tabs stay open. Active Background Tabs keeps WebViews only for the most recently used tabs (default 3); older tabs stay listed and reload when you open them again."
         }
     }
 

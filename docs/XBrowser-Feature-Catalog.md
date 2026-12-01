@@ -21,10 +21,10 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 | **Spaces** | Separate browsing identities. Each Space keeps its own cookies, site data, history, bookmarks, tabs, Watch Later, Reading List, and passwords so accounts do not mix. |
 | **Space switcher** | Quick switch between Spaces from browser chrome (space chip / account UI) without losing isolation. |
 | **Space Hub / home per Space** | Per-Space home surface with favorites and space-oriented entry points. |
-| **Favorites (per Space)** | Home shortcuts (e.g. WhatsApp, Instagram, Facebook) scoped to the active Space. |
-| **Manage Spaces** | Create, rename, and delete Spaces. Deleting a Space plays the same full-page burn for about 1.5s, then the Space is removed. Creating beyond the free cap requires Premium. |
+| **Favorites (per Space)** | Home shortcuts (WhatsApp, Instagram, Facebook, Messenger, Telegram, YouTube) scoped to the active Space. |
+| **Manage Spaces** | Create, rename, duplicate, and delete Spaces. Duplicate copies settings into a new session ID so you can sign in separately (e.g. second Facebook). Deleting a Space plays the same full-page burn for about 1.5s, then the Space is removed. Creating beyond the free cap requires Premium. |
 | **Isolated vs Shared explanation** | In-product education: what is isolated per Space vs shared app-wide (e.g. Downloads). |
-| **Split View (dual Space)** | Two panes at once, each bound to a different Space—side by side on wide displays (iPhone Duo unfolded / iPad / landscape), stacked on narrow phones; useful for dual WhatsApp/IG or comparing two logins. Layout work is skipped when Duo/fold only re-layouts at the same size. |
+| **Split View (dual Space)** | Two panes at once, each bound to a different Space—side by side on wide displays (iPhone Duo unfolded / iPad / landscape), stacked on narrow phones; useful for dual WhatsApp/Facebook/IG or comparing two logins. First-run Wow lets users pick WhatsApp, Facebook, or Instagram. Layout work is skipped when Duo/fold only re-layouts at the same size. |
 | **Private Browsing** | Incognito tabs that do not keep history, cookies, or site data after they are closed; downloads off. Does not hide network IP. |
 
 ### 1.2 Protection for identities (locks)
@@ -151,11 +151,11 @@ Native player used for supported streams (alongside system PiP where applicable)
 | **Filter list recovery** | Settings shows Up to date or Last updated, with Update now. |
 | **Global Privacy Control** | Sends Sec-GPC and `navigator.globalPrivacyControl` so sites can treat the visit as opted out of sale or sharing. On by default; toggle in Settings. |
 | **Dangerous site warning** | Blocks lookalike / phishing-style hosts on main-frame and popup loads. Go Back is recommended; Continue is explicit. |
-| **Recommended for privacy** | Settings checklist for private-friendly toggles. Clear Option is already on by default. |
+| **Recommended for privacy** | Settings checklist for private-friendly toggles. Clear Option stays off by default so Spaces keep logins. |
 | **Location privacy** | When sites ask for location: deny, use current, or spoof a virtual/custom city (GPS-like APIs only—not network IP). Global and per-Space. |
 | **Block Images** | Browse without loading images. |
 | **Aggressive image block** | Also scrub images inside iframes (heavier). |
-| **Clear Option** | Auto-clear when leaving the app. Cache, cookies, history, and local storage are on by default; each can be turned off. |
+| **Clear Option** | Auto-clear when leaving the app. Cache, cookies, history, local storage, and Close All Tabs on Exit are **off by default** so multi-account Spaces stay signed in; each can be turned on. |
 | **Close All Tabs on Exit** | On by default. Leaving the app resets to one fresh New Tab. |
 | **Tab preview images** | Optional thumbnails in the tab switcher. |
 | **Active Background Tabs limit** | Cap how many recently used tabs keep a live WebView in memory (LRU unload of the rest). |

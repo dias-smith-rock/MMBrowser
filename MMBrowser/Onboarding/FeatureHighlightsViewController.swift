@@ -12,14 +12,14 @@ final class FeatureHighlightsViewController: UIViewController {
 
     private let items: [(image: String, title: String, body: String)] = [
         (
-            "highlight_ads",
-            "Private by default",
-            "Ads and trackers are blocked, HTTPS is preferred, and Global Privacy Control is on. Protections are best-effort—not anonymity, and not a VPN."
+            "highlight_spaces",
+            "Multi-account Spaces",
+            "Spaces keep separate cookies, history, and logins—so WhatsApp, Instagram, Facebook, Telegram, and shopping accounts never mix."
         ),
         (
-            "highlight_spaces",
-            "Multi-account isolation",
-            "Spaces keep separate cookies, history, and logins—so WhatsApp, Instagram, and shopping accounts never mix."
+            "highlight_ads",
+            "Private by default",
+            "Ads and trackers are blocked, HTTPS is preferred, and Global Privacy Control is on. No in-app ads on Free or Premium. Protections are best-effort—not anonymity, and not a VPN."
         ),
         (
             "highlight_locks",
@@ -47,14 +47,14 @@ final class FeatureHighlightsViewController: UIViewController {
         presentationController?.delegate = self
 
         let titleLabel = UILabel()
-        titleLabel.text = "Private by default. Isolated by Space."
+        titleLabel.text = "Dual accounts. Private by default."
         titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
         titleLabel.textColor = BrowserTheme.textPrimary
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 0
 
         let subtitle = UILabel()
-        subtitle.text = "Ads and trackers blocked, accounts never mix—plus playback when you leave the app."
+        subtitle.text = "Spaces keep Facebook and messaging logins apart—with web ad blocking and no in-app ads."
         subtitle.font = .systemFont(ofSize: 15)
         subtitle.textColor = BrowserTheme.textSecondary
         subtitle.textAlignment = .center

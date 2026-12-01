@@ -314,28 +314,28 @@ enum AppSettings {
         NotificationCenter.default.post(name: .clearOptionSettingsChanged, object: nil)
     }
 
-    /// Default on — caches are wiped when leaving the app.
+    /// Default off — keeps multi-account Spaces signed in across launches.
     static var autoClearCache: Bool {
-        get { d.object(forKey: "clear.auto.cache") == nil ? true : d.bool(forKey: "clear.auto.cache") }
+        get { d.object(forKey: "clear.auto.cache") == nil ? false : d.bool(forKey: "clear.auto.cache") }
         set { setClearOption(newValue, forKey: "clear.auto.cache") }
     }
 
-    /// Default on — cookies clear on every leave, so sites ask you to sign in again.
+    /// Default off — so WhatsApp / Facebook / other Space logins survive leaving the app.
     static var autoClearCookies: Bool {
-        get { d.object(forKey: "clear.auto.cookies") == nil ? true : d.bool(forKey: "clear.auto.cookies") }
+        get { d.object(forKey: "clear.auto.cookies") == nil ? false : d.bool(forKey: "clear.auto.cookies") }
         set { setClearOption(newValue, forKey: "clear.auto.cookies") }
     }
 
     /// When true, browsing history is cleared when leaving the app / on next launch.
-    /// History is still recorded during the current session. Default on.
+    /// History is still recorded during the current session. Default off (keep Space history).
     static var autoClearHistory: Bool {
-        get { d.object(forKey: "clear.auto.history") == nil ? true : d.bool(forKey: "clear.auto.history") }
+        get { d.object(forKey: "clear.auto.history") == nil ? false : d.bool(forKey: "clear.auto.history") }
         set { setClearOption(newValue, forKey: "clear.auto.history") }
     }
 
-    /// Default on. WhatsApp Web and many sites keep sessions in IndexedDB / localStorage.
+    /// Default off. WhatsApp Web and many sites keep sessions in IndexedDB / localStorage.
     static var autoClearLocalStorage: Bool {
-        get { d.object(forKey: "clear.auto.localStorage") == nil ? true : d.bool(forKey: "clear.auto.localStorage") }
+        get { d.object(forKey: "clear.auto.localStorage") == nil ? false : d.bool(forKey: "clear.auto.localStorage") }
         set { setClearOption(newValue, forKey: "clear.auto.localStorage") }
     }
 
@@ -349,9 +349,9 @@ enum AppSettings {
         return parts.joined(separator: " · ")
     }
 
-    /// Close every tab when leaving the app (leave one fresh New Tab). Default on.
+    /// Close every tab when leaving the app (leave one fresh New Tab). Default off so Space tabs stay open.
     static var closeAllTabsOnExit: Bool {
-        get { d.object(forKey: "clear.closeTabsOnExit") == nil ? true : d.bool(forKey: "clear.closeTabsOnExit") }
+        get { d.object(forKey: "clear.closeTabsOnExit") == nil ? false : d.bool(forKey: "clear.closeTabsOnExit") }
         set { setClearOption(newValue, forKey: "clear.closeTabsOnExit") }
     }
 
