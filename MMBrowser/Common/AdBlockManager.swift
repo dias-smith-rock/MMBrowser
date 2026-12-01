@@ -272,3 +272,345 @@ final class AdBlockManager {
         return WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
     }
 }
+
+/// Keeps Facebook mobile Reels/watch viewers full-bleed in WKWebView.
+/// Only runs on explicit watch/reel routes — never mutates the main news feed (avoids black screens).
+enum FacebookVideoLayoutFix {
+    static var userScript: WKUserScript {
+        WKUserScript(source: scriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    }
+
+    static var scriptSourceForEvaluation: String { scriptSource }
+
+    private static let scriptSource: String = #"""
+    (function() {
+      if (window.__mmFbVideoLayoutFix) return;
+      window.__mmFbVideoLayoutFix = true;
+      try {
+        var h = (location.hostname || '').toLowerCase();
+        if (h !== 'facebook.com' && h.indexOf('.facebook.com') === -1
+            && h !== 'fb.com' && h.indexOf('.fb.com') === -1
+            && h !== 'fb.watch' && h.indexOf('.fb.watch') === -1) {
+          return;
+        }
+      } catch (e) { return; }
+
+      var VIEWPORT = 'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
+
+      function isWatchContext() {
+        try {
+          var p = (location.pathname || '').toLowerCase();
+          if (/\/(reel|reels|watch|videos)\b/.test(p)) return true;
+          if (/story\.php/.test(p)) return true;
+        } catch (e) {}
+        return false;
+      }
+
+      function applyViewport() {
+        try {
+          var metas = document.querySelectorAll('meta[name="viewport"]');
+          if (!metas.length) {
+            var meta = document.createElement('meta');
+            meta.name = 'viewport';
+            meta.content = VIEWPORT;
+            (document.head || document.documentElement).appendChild(meta);
+            return;
+          }
+          for (var i = 0; i < metas.length; i++) {
+            metas[i].setAttribute('content', VIEWPORT);
+          }
+        } catch (e) {}
+      }
+
+      function expandVideoTree(video) {
+        if (!video) return;
+        try {
+          video.style.setProperty('width', '100%', 'important');
+          video.style.setProperty('height', '100%', 'important');
+          video.style.setProperty('object-fit', 'contain', 'important');
+        } catch (e) {}
+        var node = video.parentElement;
+        for (var depth = 0; depth < 6 && node && node !== document.body; depth++) {
+          if (node === document.documentElement) break;
+          if (node.id === 'root' || node.getAttribute('role') === 'main') break;
+          try {
+            var rect = node.getBoundingClientRect();
+            if (rect.height < window.innerHeight * 0.55 || rect.width < window.innerWidth * 0.55) {
+              node.style.setProperty('width', '100%', 'important');
+              node.style.setProperty('max-width', '100%', 'important');
+              node.style.setProperty('min-height', Math.floor(window.innerHeight * 0.7) + 'px', 'important');
+            }
+          } catch (e2) {}
+          node = node.parentElement;
+        }
+      }
+
+      function fix() {
+        applyViewport();
+        if (!isWatchContext()) return;
+        try {
+          var videos = document.querySelectorAll('video');
+          for (var i = 0; i < videos.length; i++) {
+            var v = videos[i];
+            var r = v.getBoundingClientRect();
+            if (r.width > 0 && r.width < window.innerWidth * 0.72) {
+              expandVideoTree(v);
+            }
+          }
+        } catch (e) {}
+      }
+
+      applyViewport();
+      document.addEventListener('DOMContentLoaded', fix, { once: true });
+      var pending = null;
+      function schedule() {
+        if (pending) return;
+        pending = setTimeout(function() {
+          pending = null;
+          fix();
+        }, 500);
+      }
+      setInterval(schedule, 2500);
+      try {
+        new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
+      } catch (e3) {}
+    })();
+    """#
+}
+
+/// Hides Facebook feed Sponsored / 「赞助内容」 cards.
+/// Handles FB's scrambled letter spans, invisible Unicode, and SVG sprite labels.
+/// Collapses only rendered post cards (never the feed shell) to avoid black screens.
+enum FacebookSponsoredShield {
+    static func isFacebookFeedHost(_ url: URL?) -> Bool {
+        guard let host = url?.host?.lowercased() else { return false }
+        if host == "facebook.com" || host.hasSuffix(".facebook.com") { return true }
+        if host == "fb.com" || host.hasSuffix(".fb.com") { return true }
+        if host == "fb.watch" || host.hasSuffix(".fb.watch") { return true }
+        return false
+    }
+
+    static var userScript: WKUserScript {
+        WKUserScript(source: scriptSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+    }
+
+    /// For already-loaded Facebook documents (Meta skips cancel+reload).
+    static var scriptSourceForEvaluation: String { scriptSource }
+
+    private static let scriptSource: String = #"""
+    (function() {
+      if (window.__mmFbSponsoredShieldV3) return;
+      window.__mmFbSponsoredShieldV3 = true;
+      try {
+        var h = (location.hostname || '').toLowerCase();
+        if (h !== 'facebook.com' && h.indexOf('.facebook.com') === -1
+            && h !== 'fb.com' && h.indexOf('.fb.com') === -1
+            && h !== 'fb.watch' && h.indexOf('.fb.watch') === -1) {
+          return;
+        }
+      } catch (e) { return; }
+
+      var LABELS = {
+        'sponsored': 1, 'ad': 1, '赞助内容': 1, '贊助': 1, '贊助內容': 1,
+        'gesponsert': 1, 'gesponsord': 1, 'sponsorisé': 1, 'sponsorise': 1,
+        'sponsorisée': 1, 'patrocinado': 1, 'patrocinada': 1, 'publicidad': 1,
+        'sponsorizzata': 1, 'anzeige': 1, 'bersponsor': 1, 'スポンサー': 1,
+        '광고': 1, 'promoted': 1
+      };
+      // Cf/Mn/Co — FB pads every letter so plain textContent never equals "Sponsored".
+      var INVISIBLE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD\u034F\u061C]|[\u0300-\u036F]|[\uE000-\uF8FF]/g;
+      var SEP_RE = /^[\s·•|．.]+|[\s·•|．.]+$/g;
+
+      function clean(s) {
+        return String(s || '').replace(INVISIBLE_RE, '').replace(/\s+/g, ' ').trim().replace(SEP_RE, '');
+      }
+      function isLabel(s) {
+        var t = clean(s);
+        if (!t || t.length > 28) return false;
+        return !!LABELS[t.toLowerCase()] || !!LABELS[t];
+      }
+      function collectOrderedLeaves(node, depth) {
+        if (!node) return [];
+        if (node.nodeType === 3) return [{ text: node.textContent || '', n: null }];
+        if (node.nodeType !== 1) return [];
+        if (depth > 4) return [];
+        var kids = Array.prototype.slice.call(node.childNodes || []);
+        var withOrder = kids.map(function(child, index) {
+          var order = index, hidden = false;
+          if (child.nodeType === 1) {
+            try {
+              var cs = getComputedStyle(child);
+              var parsed = parseInt(cs.order, 10);
+              if (!isNaN(parsed)) order = parsed;
+              hidden = cs.display === 'none' || cs.visibility === 'hidden';
+            } catch (e) {}
+          }
+          return { child: child, order: order, hidden: hidden };
+        });
+        withOrder.sort(function(a, b) { return a.order - b.order; });
+        var leaves = [];
+        for (var i = 0; i < withOrder.length; i++) {
+          var item = withOrder[i];
+          if (item.hidden) continue;
+          var child = item.child;
+          if (child.nodeType === 1 && child.tagName === 'SPAN' && (!child.children || !child.children.length)) {
+            leaves.push({ text: child.textContent || '', n: child.classList ? child.classList.length : 0 });
+          } else {
+            leaves = leaves.concat(collectOrderedLeaves(child, depth + 1));
+          }
+        }
+        return leaves;
+      }
+      function labelVariants(el) {
+        var leaves = collectOrderedLeaves(el, 0);
+        if (!leaves.length) return [];
+        function assemble(keep) {
+          var out = '';
+          for (var i = 0; i < leaves.length; i++) {
+            if (leaves[i].n === null || keep(leaves[i].n)) out += leaves[i].text;
+          }
+          return clean(out);
+        }
+        return [assemble(function() { return true; }), assemble(function(n) { return n > 10; }), assemble(function(n) { return n <= 10; })];
+      }
+      function elementLooksSponsored(el) {
+        if (!el) return false;
+        if (isLabel(el.getAttribute && el.getAttribute('aria-label'))) return true;
+        var variants = labelVariants(el);
+        for (var i = 0; i < variants.length; i++) if (isLabel(variants[i])) return true;
+        if (isLabel(el.textContent)) return true;
+        return false;
+      }
+      function resolveSvgLabel(useEl) {
+        try {
+          var href = useEl.getAttribute('href') || useEl.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || '';
+          if (!href || href.charAt(0) !== '#') return '';
+          var target = document.getElementById(href.slice(1));
+          return target ? clean(target.textContent) : '';
+        } catch (e) { return ''; }
+      }
+      function isUnsafeUnit(unit) {
+        if (!unit || unit === document.body || unit === document.documentElement) return true;
+        if (unit.id === 'root' || unit.id === 'mount_0_0') return true;
+        var role = unit.getAttribute && unit.getAttribute('role');
+        if (role === 'main' || role === 'navigation' || role === 'banner') return true;
+        try {
+          var r = unit.getBoundingClientRect();
+          if (r.height >= window.innerHeight * 0.92) return true;
+          if (unit.querySelectorAll('[aria-posinset]').length > 3) return true;
+          if (unit.querySelectorAll('[role="article"]').length > 2) return true;
+        } catch (e) {}
+        return false;
+      }
+      function findUnit(el) {
+        if (!el || !el.closest) return null;
+        if (el.closest('[role="dialog"]')) return null;
+        var article = el.closest('[role="article"], [data-pagelet^="FeedUnit"]');
+        if (article && !isUnsafeUnit(article)) return article;
+        var pos = el.closest('[aria-posinset]');
+        if (pos && !isUnsafeUnit(pos)) return pos;
+        // Mobile feed: post is last ancestor before a many-child feed container.
+        var node = el;
+        for (var i = 0; i < 12 && node && node.parentElement; i++) {
+          var parent = node.parentElement;
+          if (parent === document.body) break;
+          if (parent.childElementCount >= 8) {
+            if (node.offsetWidth === 0) return null; // virtualised — wait until revealed
+            if (node.offsetWidth < parent.clientWidth * 0.55) return null;
+            if (isUnsafeUnit(node)) return null;
+            return node;
+          }
+          node = parent;
+        }
+        return null;
+      }
+      function collapse(unit) {
+        if (!unit || unit.getAttribute('data-mm-fb-sponsored') === '1') return false;
+        if (isUnsafeUnit(unit)) return false;
+        // Prefer collapse over display:none so FB's virtualised feed swap-in keeps working.
+        unit.setAttribute('data-mm-fb-sponsored', '1');
+        unit.style.setProperty('height', '0', 'important');
+        unit.style.setProperty('max-height', '0', 'important');
+        unit.style.setProperty('min-height', '0', 'important');
+        unit.style.setProperty('overflow', 'hidden', 'important');
+        unit.style.setProperty('opacity', '0', 'important');
+        unit.style.setProperty('margin', '0', 'important');
+        unit.style.setProperty('padding', '0', 'important');
+        unit.style.setProperty('border', '0', 'important');
+        unit.setAttribute('aria-hidden', 'true');
+        return true;
+      }
+      function hideFrom(el) {
+        var unit = findUnit(el);
+        return unit ? collapse(unit) : false;
+      }
+
+      var pending = null;
+      var revealObserver = null;
+      function scanRoot(root) {
+        var scope = root && root.querySelectorAll ? root : document;
+        var hidden = 0;
+        var maxHide = 20;
+        function hit(el) {
+          if (hidden >= maxHide || !el) return;
+          if (hideFrom(el)) hidden++;
+        }
+        try {
+          var links = scope.querySelectorAll('a[href*="/ads/about"]');
+          for (var i = 0; i < links.length; i++) hit(links[i]);
+        } catch (e) {}
+        try {
+          var uses = scope.querySelectorAll('use');
+          for (var u = 0; u < uses.length; u++) {
+            if (isLabel(resolveSvgLabel(uses[u]))) hit(uses[u]);
+          }
+        } catch (e2) {}
+        try {
+          var labeled = scope.querySelectorAll('[aria-label]');
+          for (var j = 0; j < labeled.length; j++) {
+            if (isLabel(labeled[j].getAttribute('aria-label'))) hit(labeled[j]);
+          }
+        } catch (e3) {}
+        try {
+          // Scrambled letter labels live in short span trees near the byline.
+          var spans = scope.querySelectorAll('span');
+          for (var k = 0; k < spans.length; k++) {
+            var sp = spans[k];
+            if (!sp.children || sp.children.length < 4 || sp.children.length > 24) continue;
+            if (elementLooksSponsored(sp)) hit(sp);
+          }
+        } catch (e4) {}
+      }
+      function schedule(root) {
+        if (pending) return;
+        pending = setTimeout(function() {
+          pending = null;
+          scanRoot(root || document);
+        }, 450);
+      }
+      function watchReveals() {
+        try {
+          if (revealObserver) return;
+          revealObserver = new IntersectionObserver(function(entries) {
+            for (var i = 0; i < entries.length; i++) {
+              if (entries[i].isIntersecting) schedule(entries[i].target);
+            }
+          }, { rootMargin: '600px' });
+          var feedKids = document.querySelectorAll('[role="feed"] > *, [aria-posinset], [data-pagelet^="FeedUnit"]');
+          for (var i = 0; i < feedKids.length; i++) revealObserver.observe(feedKids[i]);
+        } catch (e) {}
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function() { schedule(); watchReveals(); }, { once: true });
+      } else {
+        schedule();
+        watchReveals();
+      }
+      setInterval(function() { schedule(); watchReveals(); }, 2800);
+      try {
+        new MutationObserver(function() { schedule(); }).observe(document.documentElement, { childList: true, subtree: true });
+      } catch (e5) {}
+    })();
+    """#
+}

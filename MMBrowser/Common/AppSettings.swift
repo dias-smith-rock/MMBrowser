@@ -51,6 +51,15 @@ enum AppSettings {
         }
     }
 
+    /// Hide Facebook feed Sponsored / 「赞助内容」 posts (best-effort DOM filter). Default on.
+    static var facebookSponsoredFilterEnabled: Bool {
+        get { d.object(forKey: "fb.sponsoredFilter") == nil ? true : d.bool(forKey: "fb.sponsoredFilter") }
+        set {
+            d.set(newValue, forKey: "fb.sponsoredFilter")
+            NotificationCenter.default.post(name: .facebookSponsoredFilterChanged, object: nil)
+        }
+    }
+
     static var backgroundAudioEnabled: Bool {
         get { d.object(forKey: "media.bgAudio") == nil ? true : d.bool(forKey: "media.bgAudio") }
         set {
@@ -388,6 +397,7 @@ extension Notification.Name {
     static let searchEngineChanged = Notification.Name("mmbrowser.search.changed")
     static let shortsFocusChanged = Notification.Name("mmbrowser.shorts.changed")
     static let youtubeAdShieldChanged = Notification.Name("mmbrowser.yt.adshield.changed")
+    static let facebookSponsoredFilterChanged = Notification.Name("mmbrowser.fb.sponsoredFilter.changed")
     static let mediaPlaybackSettingsChanged = Notification.Name("mmbrowser.media.changed")
     static let locationPrivacyChanged = Notification.Name("mmbrowser.location.changed")
     static let globalPrivacyControlChanged = Notification.Name("mmbrowser.gpc.changed")

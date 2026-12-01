@@ -52,7 +52,7 @@ final class PrivacySettingsViewController: UIViewController, UITableViewDataSour
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section)! {
-        case .protections: return 6
+        case .protections: return 7
         case .data: return 4
         case .access: return DefaultBrowserFeature.isEnabled ? 3 : 2
         case .learn: return 2
@@ -104,18 +104,26 @@ final class PrivacySettingsViewController: UIViewController, UITableViewDataSour
                 cell.selectionStyle = .none
                 cell.accessoryView = makeSwitch(on: AppSettings.trackerProtectionEnabled, action: #selector(tpChanged(_:)))
             case 2:
+                cell.textLabel?.text = "Filter Facebook Sponsored".l10n
+                cell.detailTextLabel?.text = "Hide Sponsored / 「赞助内容」 feed posts".l10n
+                cell.selectionStyle = .none
+                cell.accessoryView = makeSwitch(
+                    on: AppSettings.facebookSponsoredFilterEnabled,
+                    action: #selector(facebookSponsoredChanged(_:))
+                )
+            case 3:
                 cell.textLabel?.text = "Accurate Block Count".l10n
                 cell.detailTextLabel?.text = "Shield badge via page scan · uses more CPU".l10n
                 cell.selectionStyle = .none
                 let sw = makeSwitch(on: AppSettings.accurateBlockCountEnabled, action: #selector(accurateBlockCountChanged(_:)))
                 sw.isEnabled = AppSettings.trackerProtectionEnabled
                 cell.accessoryView = sw
-            case 3:
+            case 4:
                 cell.textLabel?.text = "HTTPS First".l10n
                 cell.detailTextLabel?.text = "Prefer secure connections".l10n
                 cell.selectionStyle = .none
                 cell.accessoryView = makeSwitch(on: AppSettings.httpsOnly, action: #selector(httpsChanged(_:)))
-            case 4:
+            case 5:
                 cell.textLabel?.text = "Global Privacy Control".l10n
                 cell.detailTextLabel?.text = "Sec-GPC opt-out signal".l10n
                 cell.selectionStyle = .none
@@ -189,7 +197,7 @@ final class PrivacySettingsViewController: UIViewController, UITableViewDataSour
                     self?.onRequestRebuildWebViews?()
                 }
                 navigationController?.pushViewController(recommended, animated: true)
-            } else if indexPath.row == 5 {
+            } else if indexPath.row == 6 {
                 presentFilterUpdateAlert()
             }
         case .data:
@@ -295,6 +303,16 @@ final class PrivacySettingsViewController: UIViewController, UITableViewDataSour
         }
         tableView.reloadSections(IndexSet(integer: Section.protections.rawValue), with: .none)
         Toast.show(sw.isOn ? "Ads & trackers blocked" : "Ads & trackers allowed", from: self)
+    }
+
+    @objc private func facebookSponsoredChanged(_ sw: UISwitch) {
+        AppSettings.facebookSponsoredFilterEnabled = sw.isOn
+        AppAnalytics.logSettingsToggle(setting: "facebook_sponsored_filter", enabled: sw.isOn)
+        onRequestRebuildWebViews?()
+        Toast.show(
+            sw.isOn ? "Facebook Sponsored filter on" : "Facebook Sponsored filter off",
+            from: self
+        )
     }
 
     @objc private func accurateBlockCountChanged(_ sw: UISwitch) {

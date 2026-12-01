@@ -288,6 +288,10 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     /// Large media/PiP bridge — installed before first likely-media document load (or PiP intent).
     private var didInstallMediaScript = false
     private var didInstallPageMediaScript = false
+    /// Facebook Sponsored-post hider (document-end + evaluate; Meta skips cancel+reload).
+    private var didInstallFacebookSponsoredScript = false
+    /// Facebook mobile viewport + Reels/watch full-bleed layout fix.
+    private var didInstallFacebookVideoLayoutScript = false
     private let pageMediaProbe = PageMediaProbe()
 
     /// Offline-save candidate for the page menu (progressive MP4 or HLS; nil when unavailable / Private).
@@ -474,6 +478,11 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         }
         // Default WKWebView UA omits "Safari/…" which makes x.com issue x-safari-https:// kickouts.
         config.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
+        if #available(iOS 13.0, *) {
+            // Prefer mobile layout unless this tab is explicitly on Computer UA (e.g. WhatsApp).
+            config.defaultWebpagePreferences.preferredContentMode =
+                tabUserAgentSettings.looksLikeComputer ? .desktop : .mobile
+        }
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.navigationDelegate = self
         wv.uiDelegate = self
@@ -922,6 +931,21 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             ucc.addUserScript(PageMediaProbe.userScript)
             // If the document is already loaded, user scripts alone won't run until next navigation.
             webView.evaluateJavaScript(PageMediaProbe.scriptSourceForEvaluation, completionHandler: nil)
+        }
+        if FacebookSponsoredShield.isFacebookFeedHost(url) {
+            if !didInstallFacebookVideoLayoutScript {
+                didInstallFacebookVideoLayoutScript = true
+                ucc.addUserScript(FacebookVideoLayoutFix.userScript)
+            }
+            // Meta never cancel+reloads for script install — evaluate into the live document.
+            webView.evaluateJavaScript(FacebookVideoLayoutFix.scriptSourceForEvaluation, completionHandler: nil)
+            if AppSettings.facebookSponsoredFilterEnabled {
+                if !didInstallFacebookSponsoredScript {
+                    didInstallFacebookSponsoredScript = true
+                    ucc.addUserScript(FacebookSponsoredShield.userScript)
+                }
+                webView.evaluateJavaScript(FacebookSponsoredShield.scriptSourceForEvaluation, completionHandler: nil)
+            }
         }
         guard YouTubeDarkMode.isYouTube(url), !didInstallYouTubeScripts else { return }
         didInstallYouTubeScripts = true
@@ -2855,11 +2879,14 @@ extension WebViewController: WKNavigationDelegate {
             if #available(iOS 14.0, *) { webView.pageZoom = 1.0 }
             scheduleBilibiliStickyPlayerRepair()
         } else if Self.isMetaSocialHost(webView.url) {
-            // Leave Facebook / Messenger viewport alone — unlock scripts slow first paint.
+            // Keep Meta zoom locked; still apply FB mobile viewport + video layout via script.
             webView.scrollView.minimumZoomScale = 1
             webView.scrollView.maximumZoomScale = 1
             webView.scrollView.zoomScale = 1
             if #available(iOS 14.0, *) { webView.pageZoom = 1.0 }
+            if FacebookSponsoredShield.isFacebookFeedHost(webView.url) {
+                ensureOnDemandScripts(for: webView.url)
+            }
         } else {
             webView.scrollView.minimumZoomScale = 1
             webView.scrollView.maximumZoomScale = 5

@@ -336,6 +336,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
     private var privacySummary: String {
         var parts: [String] = []
         if AppSettings.trackerProtectionEnabled { parts.append("Trackers") }
+        if AppSettings.facebookSponsoredFilterEnabled { parts.append("FB Sponsored") }
         if AppSettings.httpsOnly { parts.append("HTTPS") }
         if AppSettings.globalPrivacyControlEnabled { parts.append("GPC") }
         return parts.isEmpty ? "Off".l10n : parts.joined(separator: " · ")
