@@ -2064,28 +2064,19 @@ final class BrowserViewController: UIViewController {
         switcher.modalPresentationStyle = .overFullScreen
         switcher.modalTransitionStyle = .coverVertical
 
-        // Snapshot the visible page before the switcher covers it. On device,
-        // takeSnapshot of a covered WebView is a blank image and wipes the card.
-        let reload: () -> Void = { [weak switcher] in
-            switcher?.reloadPreviews()
-        }
-        let show = { [weak self] in
-            guard let self, self.presentedViewController == nil else {
-                reload()
-                return
+        present(switcher, animated: true) { [weak self] in
+            guard let self else { return }
+            if self.tabManager.selectedTab?.webController?.isPictureInPictureActive != true {
+                MediaPlaybackSupport.resumeMediaIfNeeded(in: self.tabManager.selectedTab?.webController?.webView)
             }
-            self.present(switcher, animated: true) { [weak self] in
-                guard let self else { return }
-                if self.tabManager.selectedTab?.webController?.isPictureInPictureActive != true {
-                    MediaPlaybackSupport.resumeMediaIfNeeded(in: self.tabManager.selectedTab?.webController?.webView)
-                }
-                self.refreshBackgroundTabSnapshots(completion: reload)
+
+            let reload: () -> Void = { [weak switcher] in
+                switcher?.reloadPreviews()
             }
-        }
-        if let tab = tabManager.selectedTab, !tab.isNewTabPage {
-            captureSnapshot(for: tab, completion: show, onUpdate: reload)
-        } else {
-            show()
+            if let tab = self.tabManager.selectedTab, !tab.isNewTabPage {
+                self.captureSnapshot(for: tab, completion: reload)
+            }
+            self.refreshBackgroundTabSnapshots(completion: reload)
         }
     }
 
@@ -2143,7 +2134,7 @@ final class BrowserViewController: UIViewController {
         }
     }
 
-    private func captureSnapshot(for tab: BrowserTab, completion: (() -> Void)?, onUpdate: (() -> Void)? = nil) {
+    private func captureSnapshot(for tab: BrowserTab, completion: (() -> Void)?) {
         guard AppSettings.showTabsPreviewImages else {
             completion?()
             return
@@ -2171,15 +2162,12 @@ final class BrowserViewController: UIViewController {
 
         web.captureSnapshot { [weak tab] image in
             DispatchQueue.main.async {
-                if AppSettings.showTabsPreviewImages,
-                   let image,
-                   !TabSnapshotStore.isMostlyBlank(image) {
+                if AppSettings.showTabsPreviewImages, let image {
                     let thumb = TabSnapshotStore.thumbnailForMemory(image)
                     tab?.snapshot = thumb
                     if let id = tab?.id {
                         TabSnapshotStore.save(image, for: id)
                     }
-                    onUpdate?()
                 }
                 // Snapshot pauses some players — only resume the *selected* tab.
                 // Background tabs stay paused (opening Tabs must not revive them).
@@ -2188,7 +2176,7 @@ final class BrowserViewController: UIViewController {
                    tab.webController?.isPictureInPictureActive != true {
                     MediaPlaybackSupport.resumeMediaIfNeeded(in: tab.webController?.webView)
                 }
-                // Completion at most once — a late still can still replace a blank card.
+                // Completion at most once — late snapshots after the timeout still update the image.
                 guard !finished else { return }
                 finished = true
                 completion?()
