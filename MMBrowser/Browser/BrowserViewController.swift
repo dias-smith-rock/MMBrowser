@@ -3583,48 +3583,27 @@ extension BrowserViewController: MenuViewControllerDelegate {
                 Toast.show("No playable video for PiP", from: self)
                 return
             }
-            // YouTube: resolve direct stream → built-in player (online only); else WK PiP.
-            if AppSettings.youtubeNativePlayerEnabled,
-               YouTubeDarkMode.isYouTube(web.webView?.url),
-               !YouTubeDarkMode.isYouTubeMusic(web.webView?.url)
-            {
-                web.attemptYouTubeNativePlayback(reason: "menu.pip", force: true) { [weak self] used in
-                    guard let self, !used else { return }
-                    self.startLegacyPictureInPicture(from: web)
+            web.startPictureInPictureFromUserTap(showFailureToast: true) { [weak self] ok in
+                guard let self else { return }
+                PipProbe.log("menu.pip.completion", [
+                    "ok": ok,
+                    "detail": web.lastPipEnterDetail,
+                    "path": "userTap"
+                ])
+                guard !ok else { return }
+                let detail = web.lastPipEnterDetail
+                if detail.contains("unsupported") {
+                    Toast.show("PiP isn't available for this video", from: self)
+                } else if detail.isEmpty {
+                    return
+                } else {
+                    #if DEBUG
+                    Toast.show("PiP failed: \(detail)", from: self)
+                    #else
+                    Toast.show("No playable video for PiP", from: self)
+                    #endif
                 }
-                return
             }
-            // X/Twitter home and other feeds have more than one video — ask for a single post first.
-            if let page = web.webView?.url,
-               XSiteProbe.isXPage(page),
-               !XSiteProbe.isStatusPermalink(page)
-            {
-                Toast.show("This page has more than one video. Open the video, then tap again.", from: self)
-                return
-            }
-            // A single X/Twitter post: use the discovered twimg stream in the built-in player when available.
-            if AppSettings.xNativePlayerEnabled,
-               XSiteProbe.isStatusPermalink(web.webView?.url)
-            {
-                web.attemptXNativePlayback(reason: "menu.pip", force: true) { [weak self] used in
-                    guard let self, !used else { return }
-                    self.startLegacyPictureInPicture(from: web)
-                }
-                return
-            }
-            // Prefer custom floating player when a stream URL is available; otherwise legacy WK PiP.
-            // YouTube / unloadable streams return false synchronously → fall through to system PiP.
-            if web.pipStreamCandidate != nil {
-                let started = CustomPipController.shared.startFromUserAction(
-                    web: web,
-                    hostView: self.view
-                ) { [weak self] usedCustom in
-                    guard let self, !usedCustom else { return }
-                    self.startLegacyPictureInPicture(from: web)
-                }
-                if started { return }
-            }
-            startLegacyPictureInPicture(from: web)
         case .share:
             guard let url = tabManager.selectedTab?.url else {
                 Toast.show("No page to share", from: self)
@@ -3746,28 +3725,6 @@ extension BrowserViewController: MenuViewControllerDelegate {
              .userAgent, .copyURL, .aboutSite, .printPage, .changeTextSize,
              .backgroundGallery, .theme, .feedback, .placeholder:
             return nil
-        }
-    }
-
-    private func startLegacyPictureInPicture(from web: WebViewController) {
-        web.enterPictureInPictureFromUserAction(showFailureToast: true) { [weak self] ok in
-            guard let self else { return }
-            PipProbe.log("menu.pip.completion", [
-                "ok": ok,
-                "detail": web.lastPipEnterDetail,
-                "path": "legacy"
-            ])
-            guard !ok else { return }
-            let detail = web.lastPipEnterDetail
-            if detail.contains("unsupported") {
-                Toast.show("PiP isn't available for this video", from: self)
-            } else {
-                #if DEBUG
-                Toast.show("PiP failed: \(detail)", from: self)
-                #else
-                Toast.show("No playable video for PiP", from: self)
-                #endif
-            }
         }
     }
 

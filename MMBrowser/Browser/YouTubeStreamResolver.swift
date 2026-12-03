@@ -115,13 +115,42 @@ enum YouTubeStreamResolver {
         let id = videoId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { throw ResolveError.emptyVideoId }
 
+        if let cached = cachedPlayback(for: id) {
+            return cached
+        }
+
+        let playback: Playback
         if let fast = await extractFast(videoId: id),
            fast.preferredStreamURL() != nil
         {
-            return fast
+            playback = fast
+        } else {
+            playback = try await extractWithWatchPageFallback(videoId: id)
         }
+        storePlayback(playback, for: id)
+        return playback
+    }
 
-        return try await extractWithWatchPageFallback(videoId: id)
+    private static let playbackCacheTTL: TimeInterval = 10 * 60
+    private static let playbackCacheLock = NSLock()
+    private static var playbackCache: [String: (playback: Playback, at: Date)] = [:]
+
+    private static func cachedPlayback(for videoId: String) -> Playback? {
+        playbackCacheLock.lock()
+        defer { playbackCacheLock.unlock() }
+        guard let hit = playbackCache[videoId] else { return nil }
+        if Date().timeIntervalSince(hit.at) > playbackCacheTTL || hit.playback.preferredStreamURL() == nil {
+            playbackCache[videoId] = nil
+            return nil
+        }
+        return hit.playback
+    }
+
+    private static func storePlayback(_ playback: Playback, for videoId: String) {
+        guard playback.preferredStreamURL() != nil else { return }
+        playbackCacheLock.lock()
+        playbackCache[videoId] = (playback, Date())
+        playbackCacheLock.unlock()
     }
 
     // MARK: - ANDROID fast path

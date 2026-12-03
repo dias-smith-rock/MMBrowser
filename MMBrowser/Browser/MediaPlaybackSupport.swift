@@ -502,6 +502,56 @@ enum MediaPlaybackSupport {
         var snap = (typeof window.__mmPipEnterSnapshot === 'function')
           ? window.__mmPipEnterSnapshot()
           : null;
+        function mmMarkedViewportVideo(root) {
+          if (!root) return null;
+          try {
+            var vids = root.querySelectorAll('video[data-mm-viewport-pip="1"]');
+            for (var i = 0; i < vids.length; i++) if (vids[i]) return vids[i];
+          } catch (e) {}
+          try {
+            var all = root.querySelectorAll('*');
+            var limit = Math.min(all.length, 1500);
+            for (var j = 0; j < limit; j++) {
+              if (all[j].shadowRoot) {
+                var hit = mmMarkedViewportVideo(all[j].shadowRoot);
+                if (hit) return hit;
+              }
+            }
+          } catch (e2) {}
+          return null;
+        }
+        var viewportVideo = mmMarkedViewportVideo(document);
+        if (viewportVideo) {
+          try { viewportVideo.play(); } catch (ePlay) {}
+          var support = null;
+          try {
+            if (typeof viewportVideo.webkitSupportsPresentationMode === 'function') {
+              support = !!viewportVideo.webkitSupportsPresentationMode('picture-in-picture');
+            }
+          } catch (eSup) {}
+          var claimed = false;
+          try {
+            if (support !== false && viewportVideo.webkitSetPresentationMode) {
+              viewportVideo.webkitSetPresentationMode('picture-in-picture');
+              claimed = true;
+            } else if (viewportVideo.requestPictureInPicture) {
+              viewportVideo.requestPictureInPicture();
+              claimed = true;
+            }
+          } catch (eMark) {}
+          var inPipMarked = false;
+          try {
+            inPipMarked = viewportVideo.webkitPresentationMode === 'picture-in-picture'
+              || document.pictureInPictureElement === viewportVideo;
+          } catch (eMode) {}
+          return {
+            ok: !!(claimed || inPipMarked),
+            stage: (claimed || inPipMarked) ? 'viewport' : 'viewportFail',
+            inPip: inPipMarked,
+            keepAlive: String(keep),
+            snapshot: snap
+          };
+        }
         if (typeof window.__mmEnterPiP !== 'function') {
           return {
             ok: false,
@@ -709,7 +759,7 @@ enum MediaPlaybackSupport {
             window.__mmMediaKeepAlive = 'skipped';
             window.__mmAnyInPiP = function() { return false; };
             window.__mmPipPlaybackHealthy = function() { return false; };
-            window.__mmPipChipState = function() { return { state: 'none', count: 0, visible: 0 }; };
+            try { delete window.__mmPipChipState; } catch (e) { window.__mmPipChipState = undefined; }
             window.__mmEnterPiP = function() { return false; };
             window.__mmTryReenterOrClear = function() {};
             window.__mmStickyPipBackgroundTick = function() { return 'skipped'; };
@@ -1788,6 +1838,14 @@ enum MediaPlaybackSupport {
           }
 
           function pickVideoForEnter() {
+            try {
+              var pool = collectVideos(document, []);
+              for (var m = 0; m < pool.length; m++) {
+                if (pool[m] && pool[m].getAttribute && pool[m].getAttribute('data-mm-viewport-pip') === '1') {
+                  return pool[m];
+                }
+              }
+            } catch (eMark) {}
             var preferred = pickVideo();
             if (preferred) return preferred;
             // Explicit user enter (menu / chip): fall back to any playing / buffered clip,
@@ -1925,10 +1983,64 @@ enum MediaPlaybackSupport {
             return false;
           }
 
+          function isAdVideo(v) {
+            try {
+              var src = String(v.currentSrc || v.src || '').toLowerCase();
+              if (/doubleclick|googlesyndication|adserver|exoclick|juicyads|trafficjunky|popads|\\/ads\\//.test(src)) return true;
+              var player = v.closest && v.closest('#movie_player, .html5-video-player');
+              if (player && player.classList && player.classList.contains('ad-showing')) return true;
+              var node = v;
+              for (var d = 0; d < 10 && node && node !== document.body; d++) {
+                if (node.getAttribute && (node.getAttribute('data-mm-fb-sponsored') === '1'
+                    || node.getAttribute('data-ad') || node.getAttribute('data-ad-slot')
+                    || node.getAttribute('data-google-query-id'))) return true;
+                var id = String(node.id || '').toLowerCase();
+                var cls = '';
+                try { cls = String((node.className && node.className.baseVal) || node.className || '').toLowerCase(); } catch (e1) {}
+                var blob = id + ' ' + cls;
+                if (/(advert|advertisement|sponsored|video-ads|ad-slot|ad-overlay|ad-container|ima-ad|ad-showing|ytp-ad)/.test(blob)) return true;
+                if (/(^|[^a-z0-9])(ad|ads)([^a-z0-9]|$)/.test(id) || /(^|[^a-z0-9])(ad|ads)([^a-z0-9]|$)/.test(cls)) return true;
+                node = node.parentElement;
+              }
+            } catch (e2) {}
+            return false;
+          }
+          function shownVideoArea(v) {
+            if (!v || isAdVideo(v)) return 0;
+            try {
+              if (v.closest && v.closest('[hidden], ytd-thumbnail, ytd-video-preview, ytd-compact-video-renderer, ytd-grid-video-renderer, ytd-rich-grid-media, ytd-reel-item-renderer, ytd-playlist-panel-video-renderer')) return 0;
+            } catch (e0) {}
+            try {
+              var s = window.getComputedStyle(v);
+              if (!s || s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity || '1') === 0) return 0;
+            } catch (e1) {}
+            var r = v.getBoundingClientRect();
+            if (r.width < 64 || r.height < 48) return 0;
+            return r.width * r.height;
+          }
+          // One primary player stays 1 even after thumbnails, previews, and hidden
+          // <video> nodes gain a decoded size. Similar-sized players still add up.
+          function contentVideoCount(vids) {
+            var areas = [];
+            var limit = Math.min(vids.length, 80);
+            for (var i = 0; i < limit; i++) {
+              var area = shownVideoArea(vids[i]);
+              if (area) areas.push(area);
+            }
+            if (!areas.length) return 0;
+            var maxA = 0;
+            for (var j = 0; j < areas.length; j++) if (areas[j] > maxA) maxA = areas[j];
+            var floor = maxA * 0.45;
+            var n = 0;
+            for (var k = 0; k < areas.length; k++) if (areas[k] >= floor) n++;
+            return n;
+          }
+
           /// Shared chip / poll state — only viewport-visible (or PiP) videos count.
           window.__mmPipChipState = function() {
             try {
               var vids = collectVideos(document, []);
+              var content = contentVideoCount(vids);
               var visible = 0;
               var paused = 0;
               var bestReady = -1;
@@ -1937,7 +2049,7 @@ enum MediaPlaybackSupport {
                 var v = vids[i];
                 if (isInPiP(v)) {
                   return {
-                    state: 'pip', count: vids.length, visible: visible + 1,
+                    state: 'pip', count: vids.length, content: content, visible: visible + 1,
                     paused: paused, ready: v.readyState|0, t: v.currentTime||0
                   };
                 }
@@ -1947,7 +2059,7 @@ enum MediaPlaybackSupport {
                 if (typeof v.currentTime === 'number') bestT = Math.max(bestT, v.currentTime);
                 if (!v.paused && !v.ended) {
                   return {
-                    state: 'playing', count: vids.length, visible: visible,
+                    state: 'playing', count: vids.length, content: content, visible: visible,
                     paused: paused, ready: v.readyState|0, t: v.currentTime||0
                   };
                 }
@@ -1956,6 +2068,7 @@ enum MediaPlaybackSupport {
               return {
                 state: visible ? 'idle' : 'none',
                 count: vids.length,
+                content: content,
                 visible: visible,
                 paused: paused,
                 ready: bestReady,

@@ -418,6 +418,7 @@ final class CustomPipController: NSObject {
         switch status {
         case .readyToPlay:
             reportStartResult(true, reason: "ready")
+            updateNowPlaying(isPlaying: (player?.rate ?? 0) > 0.01)
         case .failed:
             PipProbe.log("customPip.itemFailed", [
                 "error": error?.localizedDescription ?? "unknown",
@@ -860,7 +861,10 @@ final class CustomPipController: NSObject {
         }
         let time = CMTime(seconds: seconds, preferredTimescale: 600)
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.25, preferredTimescale: 600)) { _ in
-            DispatchQueue.main.async { completion?() }
+            DispatchQueue.main.async {
+                self.updateNowPlaying(isPlaying: (self.player?.rate ?? 0) > 0.01)
+                completion?()
+            }
         }
     }
 
@@ -871,7 +875,6 @@ final class CustomPipController: NSObject {
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.floatingView?.updateProgress(current: self.currentSeconds(), duration: self.durationSeconds())
-            self.updateNowPlaying(isPlaying: (self.player?.rate ?? 0) > 0.01)
         }
     }
 
@@ -981,12 +984,27 @@ final class CustomPipController: NSObject {
 
     private func remoteCommandsEnabled(_ on: Bool) {
         let center = MPRemoteCommandCenter.shared()
-        center.playCommand.removeTarget(nil)
-        center.pauseCommand.removeTarget(nil)
-        center.togglePlayPauseCommand.removeTarget(nil)
-        guard on else { return }
+        let commands: [MPRemoteCommand] = [
+            center.playCommand,
+            center.pauseCommand,
+            center.togglePlayPauseCommand,
+            center.changePlaybackPositionCommand,
+            center.skipForwardCommand,
+            center.skipBackwardCommand
+        ]
+        commands.forEach {
+            $0.removeTarget(nil)
+            $0.isEnabled = on
+        }
+        guard on else {
+            UIApplication.shared.endReceivingRemoteControlEvents()
+            return
+        }
+        UIApplication.shared.beginReceivingRemoteControlEvents()
+        center.skipForwardCommand.preferredIntervals = [10]
+        center.skipBackwardCommand.preferredIntervals = [10]
         center.playCommand.addTarget { [weak self] _ in
-            DispatchQueue.main.async { self?.player?.play() }
+            DispatchQueue.main.async { self?.playAtCurrentRate() }
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
@@ -997,26 +1015,50 @@ final class CustomPipController: NSObject {
             DispatchQueue.main.async { self?.togglePlay() }
             return .success
         }
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let seconds = event.positionTime
+            DispatchQueue.main.async { self?.seek(to: seconds) }
+            return .success
+        }
+        center.skipForwardCommand.addTarget { [weak self] _ in
+            DispatchQueue.main.async { self?.seekBy(10) }
+            return .success
+        }
+        center.skipBackwardCommand.addTarget { [weak self] _ in
+            DispatchQueue.main.async { self?.seekBy(-10) }
+            return .success
+        }
     }
 
     private func updateNowPlaying(isPlaying: Bool) {
+        let rate = isPlaying ? Double(playbackRate) : 0
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: nowPlayingTitle,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playbackRate) : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: rate,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(playbackRate),
+            MPNowPlayingInfoPropertyMediaType: NSNumber(value: MPNowPlayingInfoMediaType.video.rawValue),
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: currentSeconds()
         ]
+        if let host = streamURL?.host, !host.isEmpty {
+            info[MPMediaItemPropertyArtist] = host
+        }
         if let item = player?.currentItem {
             let duration = item.duration
-            if duration.isNumeric, !duration.seconds.isNaN {
+            if duration.isNumeric, !duration.seconds.isNaN, duration.seconds > 0 {
                 info[MPMediaItemPropertyPlaybackDuration] = duration.seconds
             }
-            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentSeconds()
         }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        let center = MPNowPlayingInfoCenter.default()
+        center.playbackState = isPlaying ? .playing : .paused
+        center.nowPlayingInfo = info
     }
 
     private func clearNowPlaying() {
         remoteCommandsEnabled(false)
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        let center = MPNowPlayingInfoCenter.default()
+        center.playbackState = .stopped
+        center.nowPlayingInfo = nil
     }
 }
 

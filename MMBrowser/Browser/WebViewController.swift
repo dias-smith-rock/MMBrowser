@@ -350,6 +350,8 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     private var pipVideoPollTimer: Timer?
     /// True when the page reports an actively playing (or PiP) `<video>`.
     private(set) var pageHasPlayingVideo = false
+    /// Non-ad `<video>` elements on the page. The PiP chip shows only when this is 1.
+    private var pipContentVideoCount = 0
     /// Last time media was reported playing (for selective background keep-alive).
     private(set) var lastMediaPlayingAt: Date?
     /// Chip flicker diagnostics — last visibility + rapid flip counter.
@@ -1712,13 +1714,13 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         guard AppSettings.pictureInPictureEnabled,
               !YouTubeDarkMode.isYouTubeMusic(webView?.url) else {
             pageHasPlayingVideo = false
+            pipContentVideoCount = 0
             updatePipEntryButtonVisibility(reason: "poll.disabled")
             return
         }
         let js = """
         (function(){
           try {
-            if (typeof window.__mmPipChipState === 'function') return window.__mmPipChipState();
             function walk(root, out) {
               if (!root) return out;
               try { root.querySelectorAll('video').forEach(function(v){ out.push(v); }); } catch (e) {}
@@ -1745,24 +1747,84 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 return visible / area >= 0.2 || visible >= 96 * 96;
               } catch (e) { return false; }
             }
+            function isAdVideo(v) {
+              try {
+                var src = String(v.currentSrc || v.src || '').toLowerCase();
+                if (/doubleclick|googlesyndication|adserver|exoclick|juicyads|trafficjunky|popads|\\/ads\\//.test(src)) return true;
+                var player = v.closest && v.closest('#movie_player, .html5-video-player');
+                if (player && player.classList && player.classList.contains('ad-showing')) return true;
+                var node = v;
+                for (var d = 0; d < 10 && node && node !== document.body; d++) {
+                  if (node.getAttribute && (node.getAttribute('data-mm-fb-sponsored') === '1'
+                      || node.getAttribute('data-ad') || node.getAttribute('data-ad-slot')
+                      || node.getAttribute('data-google-query-id'))) return true;
+                  var id = String(node.id || '').toLowerCase();
+                  var cls = '';
+                  try { cls = String((node.className && node.className.baseVal) || node.className || '').toLowerCase(); } catch (e1) {}
+                  var blob = id + ' ' + cls;
+                  if (/(advert|advertisement|sponsored|video-ads|ad-slot|ad-overlay|ad-container|ima-ad|ad-showing|ytp-ad)/.test(blob)) return true;
+                  if (/(^|[^a-z0-9])(ad|ads)([^a-z0-9]|$)/.test(id) || /(^|[^a-z0-9])(ad|ads)([^a-z0-9]|$)/.test(cls)) return true;
+                  node = node.parentElement;
+                }
+              } catch (e2) {}
+              return false;
+            }
+            function shownVideoArea(v) {
+              if (!v || isAdVideo(v)) return 0;
+              try {
+                if (v.closest && v.closest('[hidden], ytd-thumbnail, ytd-video-preview, ytd-compact-video-renderer, ytd-grid-video-renderer, ytd-rich-grid-media, ytd-reel-item-renderer, ytd-playlist-panel-video-renderer')) return 0;
+              } catch (e0) {}
+              try {
+                var s = window.getComputedStyle(v);
+                if (!s || s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity || '1') === 0) return 0;
+              } catch (e1) {}
+              var r = v.getBoundingClientRect();
+              if (r.width < 64 || r.height < 48) return 0;
+              return r.width * r.height;
+            }
+            function contentVideoCount(vids) {
+              var areas = [];
+              var limit = Math.min(vids.length, 80);
+              for (var i = 0; i < limit; i++) {
+                var area = shownVideoArea(vids[i]);
+                if (area) areas.push(area);
+              }
+              if (!areas.length) return 0;
+              var maxA = 0;
+              for (var j = 0; j < areas.length; j++) if (areas[j] > maxA) maxA = areas[j];
+              var floor = maxA * 0.45;
+              var n = 0;
+              for (var k = 0; k < areas.length; k++) if (areas[k] >= floor) n++;
+              return n;
+            }
             var vids = walk(document, []);
-            if (!vids.length) return { state: 'none', count: 0, visible: 0, paused: 0, ready: -1, t: -1 };
+            var contentCount = contentVideoCount(vids);
+            if (typeof window.__mmPipChipState === 'function') {
+              try {
+                var chip = window.__mmPipChipState();
+                if (chip && typeof chip === 'object') {
+                  chip.content = contentCount;
+                  return chip;
+                }
+              } catch (eChip) {}
+            }
+            if (!vids.length) return { state: 'none', count: 0, content: contentCount, visible: 0, paused: 0, ready: -1, t: -1 };
             var paused = 0, visible = 0, bestReady = -1, bestT = -1;
             for (var i = 0; i < vids.length; i++) {
               var v = vids[i];
               if (v.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === v) {
-                return { state: 'pip', count: vids.length, visible: visible + 1, paused: paused, ready: v.readyState|0, t: v.currentTime||0 };
+                return { state: 'pip', count: vids.length, content: contentCount, visible: visible + 1, paused: paused, ready: v.readyState|0, t: v.currentTime||0 };
               }
               if (!inView(v)) continue;
               visible++;
               bestReady = Math.max(bestReady, v.readyState|0);
               if (typeof v.currentTime === 'number') bestT = Math.max(bestT, v.currentTime);
               if (!v.paused && !v.ended) {
-                return { state: 'playing', count: vids.length, visible: visible, paused: paused, ready: v.readyState|0, t: v.currentTime||0 };
+                return { state: 'playing', count: vids.length, content: contentCount, visible: visible, paused: paused, ready: v.readyState|0, t: v.currentTime||0 };
               }
               if (v.paused) paused++;
             }
-            return { state: visible ? 'idle' : 'none', count: vids.length, visible: visible, paused: paused, ready: bestReady, t: bestT };
+            return { state: visible ? 'idle' : 'none', count: vids.length, content: contentCount, visible: visible, paused: paused, ready: bestReady, t: bestT };
           } catch (e) { return { state: 'none', count: 0, visible: 0, paused: 0, ready: -1, t: -1, err: String(e) }; }
         })();
         """
@@ -1776,6 +1838,11 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 let prevPlaying = self.pageHasPlayingVideo
                 let prevState = self.pipChipLastPollState
                 self.pageHasPlayingVideo = playing
+                if let content = dict?["content"] as? Int {
+                    self.pipContentVideoCount = content
+                } else if let content = dict?["content"] as? NSNumber {
+                    self.pipContentVideoCount = content.intValue
+                }
                 if playing { self.lastMediaPlayingAt = Date() }
                 if state != prevState || playing != prevPlaying {
                     PipProbe.log("chip.poll", [
@@ -1786,6 +1853,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                         "nativeActive": self.isPictureInPictureActive,
                         "chipShown": !(self.pipEntryButton.isHidden),
                         "count": dict?["count"] ?? -1,
+                        "content": self.pipContentVideoCount,
                         "visible": dict?["visible"] ?? -1,
                         "paused": dict?["paused"] ?? -1,
                         "ready": dict?["ready"] ?? -1,
@@ -1807,9 +1875,8 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     // Avoid a stuck "active" flag after a false leave.
                     // Do not auto-restore sticky here — that re-opened PiP after a manual close.
                     self.syncPictureInPictureActiveFromPage()
-                } else {
-                    self.updatePipEntryButtonVisibility(reason: "poll.\(state)")
                 }
+                self.updatePipEntryButtonVisibility(reason: "poll.\(state)")
             }
         }
     }
@@ -1994,9 +2061,16 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         }
     }
 
+    /// One real (non-ad) video on the page, and PiP is allowed.
+    private func pipFabShouldShow() -> Bool {
+        AppSettings.pictureInPictureEnabled
+            && !YouTubeDarkMode.isYouTubeMusic(webView?.url)
+            && pipContentVideoCount == 1
+            && webView?.isHidden != true
+    }
+
     private func updatePipEntryButtonVisibility(reason: String = "unknown") {
-        // Floating PiP chip stays off. System PiP still starts from the page menu.
-        let wantShow = false
+        let wantShow = pipFabShouldShow()
 
         if wantShow {
             pipChipHideWorkItem?.cancel()
@@ -2029,7 +2103,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.pipChipHideWorkItem = nil
-            let stillWantShow = false
+            let stillWantShow = self.pipFabShouldShow()
             if stillWantShow {
                 PipProbe.log("chip.hide.cancelled", [
                     "why": "playingAgain",
@@ -2087,42 +2161,411 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func pipEntryTapped() {
+        startPictureInPictureFromUserTap(showFailureToast: false)
+    }
+
+    /// Toolbar, menu, and the floating chip. A viewport with exactly one video
+    /// pictures that video; other pages keep the existing site rules.
+    func startPictureInPictureFromUserTap(
+        showFailureToast: Bool,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        guard let webView else {
+            completion?(false)
+            return
+        }
+        webView.evaluateJavaScript(Self.viewportPipTargetJS) { [weak self] result, _ in
+            DispatchQueue.main.async {
+                guard let self else {
+                    completion?(false)
+                    return
+                }
+                let target = Self.viewportPipTarget(from: result)
+                if target.count == 1 {
+                    self.ingestVisibleMediaSnapshot(result)
+                }
+                self.continuePictureInPictureFromUserTap(
+                    viewport: target,
+                    showFailureToast: showFailureToast,
+                    completion: completion
+                )
+            }
+        }
+    }
+
+    private func continuePictureInPictureFromUserTap(
+        viewport: ViewportPipTarget,
+        showFailureToast: Bool,
+        completion: ((Bool) -> Void)?
+    ) {
+        let reason = showFailureToast ? "menu.pip" : "pipChip"
+        let viewportLocked = viewport.count == 1
+        let viewportStream = viewport.hasOwnStream
+        let system: () -> Void = { [weak self] in
+            guard let self else {
+                completion?(false)
+                return
+            }
+            if viewportLocked {
+                self.enterMarkedViewportPictureInPicture(showFailureToast: showFailureToast, completion: completion)
+            } else {
+                self.enterPictureInPictureFromUserAction(showFailureToast: showFailureToast) { ok in
+                    completion?(ok)
+                }
+            }
+        }
+
         if YouTubeDarkMode.isYouTube(webView?.url),
            !YouTubeDarkMode.isYouTubeMusic(webView?.url),
            AppSettings.youtubeNativePlayerEnabled
         {
-            attemptYouTubeNativePlayback(reason: "pipChip", force: true) { [weak self] used in
-                guard let self, !used else { return }
-                self.enterPictureInPictureFromUserAction(showFailureToast: false, completion: nil)
+            let overrideId = viewportLocked ? viewport.youtubeID : nil
+            if viewportLocked, overrideId == nil {
+                system()
+                return
+            }
+            attemptYouTubeNativePlayback(reason: reason, force: true, overrideVideoId: overrideId) { [weak self] used in
+                guard let self, !used else {
+                    if used { completion?(true) }
+                    return
+                }
+                system()
             }
             return
         }
-        if XSiteProbe.isXPage(webView?.url), !XSiteProbe.isStatusPermalink(webView?.url) {
+        if XSiteProbe.isXPage(webView?.url),
+           !XSiteProbe.isStatusPermalink(webView?.url),
+           !viewportLocked
+        {
             Toast.show("This page has more than one video. Open the video, then tap again.", from: self)
             return
         }
+        if viewportLocked, !viewportStream {
+            system()
+            return
+        }
         if AppSettings.xNativePlayerEnabled,
-           XSiteProbe.isStatusPermalink(webView?.url)
+           XSiteProbe.isXPage(webView?.url),
+           XSiteProbe.isStatusPermalink(webView?.url) || viewportLocked
         {
-            attemptXNativePlayback(reason: "pipChip", force: true) { [weak self] used in
-                guard let self, !used else { return }
-                self.enterPictureInPictureFromUserAction(showFailureToast: false, completion: nil)
+            attemptXNativePlayback(
+                reason: reason,
+                force: true,
+                trustCurrentProbe: viewportLocked
+            ) { [weak self] used in
+                guard let self, !used else {
+                    if used { completion?(true) }
+                    return
+                }
+                system()
             }
             return
         }
         if pipStreamCandidate != nil,
-           let hostView = parent?.view ?? view.window {
+           let hostView = parent?.view ?? view.window
+        {
             let started = CustomPipController.shared.startFromUserAction(
                 web: self,
                 hostView: hostView
             ) { [weak self] usedCustom in
-                guard let self, !usedCustom else { return }
-                self.enterPictureInPictureFromUserAction(showFailureToast: false, completion: nil)
+                guard let self, !usedCustom else {
+                    if usedCustom { completion?(true) }
+                    return
+                }
+                system()
             }
             if started { return }
         }
-        enterPictureInPictureFromUserAction(showFailureToast: false, completion: nil)
+        system()
     }
+
+    private struct ViewportPipTarget {
+        var count: Int
+        var youtubeID: String?
+        var mediaID: String?
+        var currentSrc: String?
+
+        /// True when the viewport video has its own stream identity, so a stale pool is not reused.
+        var hasOwnStream: Bool {
+            if let mediaID, !mediaID.isEmpty { return true }
+            guard let currentSrc, let url = URL(string: currentSrc) else { return false }
+            return PageMediaProbe.isMuxedContainerURL(url)
+        }
+    }
+
+    private static func viewportPipTarget(from result: Any?) -> ViewportPipTarget {
+        let dict = result as? [String: Any]
+        let count = (dict?["count"] as? Int)
+            ?? (dict?["count"] as? NSNumber)?.intValue
+            ?? 0
+        func text(_ key: String) -> String? {
+            let raw = (dict?[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let raw, !raw.isEmpty else { return nil }
+            return raw
+        }
+        let youtube = text("youtubeID")
+        return ViewportPipTarget(
+            count: count,
+            youtubeID: (youtube?.count ?? 0) >= 6 ? youtube : nil,
+            mediaID: text("mediaID"),
+            currentSrc: text("currentSrc")
+        )
+    }
+
+    /// Marks the only in-viewport content video and returns its stream identity.
+    private static let viewportPipTargetJS = """
+    (function(){
+      try {
+        function walk(root, out, depth) {
+          if (!root || out.length > 40 || depth > 2) return out;
+          try { root.querySelectorAll('video').forEach(function(v){ out.push(v); }); } catch (e) {}
+          try {
+            var hosts = root.querySelectorAll('ytd-player, ytd-reel-video-renderer, [data-testid="videoPlayer"], #movie_player');
+            var n = Math.min(hosts.length, 8);
+            for (var i = 0; i < n; i++) if (hosts[i].shadowRoot) walk(hosts[i].shadowRoot, out, depth + 1);
+          } catch (e2) {}
+          return out;
+        }
+        function clearMarks(root) {
+          if (!root) return;
+          try {
+            root.querySelectorAll('video[data-mm-viewport-pip]').forEach(function(v){
+              v.removeAttribute('data-mm-viewport-pip');
+            });
+          } catch (e) {}
+          try {
+            var hosts = root.querySelectorAll('ytd-player, [data-testid="videoPlayer"]');
+            var n = Math.min(hosts.length, 6);
+            for (var i = 0; i < n; i++) if (hosts[i].shadowRoot) clearMarks(hosts[i].shadowRoot);
+          } catch (e2) {}
+        }
+        function isAdVideo(v) {
+          try {
+            var src = String(v.currentSrc || v.src || '').toLowerCase();
+            if (/doubleclick|googlesyndication|adserver|exoclick|juicyads|trafficjunky|popads|\\/ads\\//.test(src)) return true;
+            var player = v.closest && v.closest('#movie_player, .html5-video-player');
+            if (player && player.classList && player.classList.contains('ad-showing')) return true;
+            var node = v;
+            for (var d = 0; d < 10 && node && node !== document.body; d++) {
+              if (node.getAttribute && (node.getAttribute('data-mm-fb-sponsored') === '1'
+                  || node.getAttribute('data-ad') || node.getAttribute('data-ad-slot')
+                  || node.getAttribute('data-google-query-id'))) return true;
+              var id = String(node.id || '').toLowerCase();
+              var cls = '';
+              try { cls = String((node.className && node.className.baseVal) || node.className || '').toLowerCase(); } catch (e1) {}
+              var blob = id + ' ' + cls;
+              if (/(advert|advertisement|sponsored|video-ads|ad-slot|ad-overlay|ad-container|ima-ad|ad-showing|ytp-ad)/.test(blob)) return true;
+              if (/(^|[^a-z0-9])(ad|ads)([^a-z0-9]|$)/.test(id) || /(^|[^a-z0-9])(ad|ads)([^a-z0-9]|$)/.test(cls)) return true;
+              node = node.parentElement || (node.getRootNode && node.getRootNode().host);
+            }
+          } catch (e2) {}
+          return false;
+        }
+        function inViewport(v) {
+          if (!v || isAdVideo(v)) return false;
+          var r = v.getBoundingClientRect();
+          if (r.width < 64 || r.height < 48) return false;
+          try {
+            if (v.closest && v.closest('[hidden]')) return false;
+          } catch (e0) {}
+          try {
+            var s = window.getComputedStyle(v);
+            if (!s || s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity || '1') === 0) return false;
+          } catch (e1) {}
+          var vw = (window.visualViewport && window.visualViewport.width) || window.innerWidth || 0;
+          var vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 0;
+          var ox = (window.visualViewport && window.visualViewport.offsetLeft) || 0;
+          var oy = (window.visualViewport && window.visualViewport.offsetTop) || 0;
+          var left = Math.max(r.left, ox), top = Math.max(r.top, oy);
+          var right = Math.min(r.right, ox + vw), bottom = Math.min(r.bottom, oy + vh);
+          var iw = right - left, ih = bottom - top;
+          if (iw < 48 || ih < 48) return false;
+          var area = r.width * r.height;
+          if (area < 1) return false;
+          return (iw * ih) / area >= 0.35;
+        }
+        function tweetRoot(v) {
+          try {
+            return v.closest('[data-testid="quoteTweet"]') || v.closest('[data-testid="tweet"]') || v.closest('article');
+          } catch (e) { return null; }
+        }
+        function mediaIDs(v) {
+          var ids = [], seen = {};
+          function add(text) {
+            var re = /(?:ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb|ext_tw_video|amplify_video|tweet_video)\\/(\\d{8,})/g;
+            var m, s = String(text || '');
+            while ((m = re.exec(s))) if (!seen[m[1]]) { seen[m[1]] = 1; ids.push(m[1]); }
+          }
+          add(v.poster || (v.getAttribute && v.getAttribute('poster')) || '');
+          if (!ids.length) {
+            var node = tweetRoot(v) || v;
+            try {
+              var imgs = node.querySelectorAll ? node.querySelectorAll('img[src*="ext_tw_video"], img[src*="amplify_video"], img[src*="tweet_video"]') : [];
+              var n = Math.min(imgs.length, 4);
+              for (var i = 0; i < n; i++) add(imgs[i].currentSrc || imgs[i].src || '');
+            } catch (e) {}
+          }
+          return ids;
+        }
+        function statusID(v) {
+          var root = tweetRoot(v);
+          if (root) {
+            try {
+              var links = root.querySelectorAll('a[href*="/status/"]');
+              for (var i = 0; i < links.length; i++) {
+                var link = links[i];
+                var owner = link.closest && (link.closest('[data-testid="quoteTweet"]') || link.closest('[data-testid="tweet"]') || link.closest('article'));
+                if (owner && owner !== root) continue;
+                if (!link.querySelector('time')) continue;
+                var m = String(link.href || '').match(/status\\/(\\d{5,})/);
+                if (m) return m[1];
+              }
+            } catch (e) {}
+          }
+          var page = String(location.href || '').match(/status\\/(\\d{5,})/);
+          return page ? page[1] : null;
+        }
+        function youtubeID(v) {
+          function fromURL(href) {
+            var m = String(href || '').match(/(?:[?&]v=|\\/shorts\\/|youtu\\.be\\/)([A-Za-z0-9_-]{6,})/);
+            return m ? m[1] : null;
+          }
+          var node = v;
+          for (var d = 0; d < 14 && node; d++) {
+            try {
+              if (node.href) {
+                var id = fromURL(node.href);
+                if (id) return id;
+              }
+              if (node.closest) {
+                var link = node.closest('a[href*="watch"], a[href*="/shorts/"], a[href*="youtu.be/"]');
+                if (link) {
+                  var fromLink = fromURL(link.href);
+                  if (fromLink) return fromLink;
+                }
+                if (node.closest('#movie_player, .html5-video-player')) return fromURL(location.href);
+              }
+            } catch (e) {}
+            node = node.parentElement || (node.getRootNode && node.getRootNode().host);
+          }
+          return null;
+        }
+        function httpSrc(v) {
+          var src = String(v.currentSrc || v.src || '');
+          return /^https?:/i.test(src) ? src : null;
+        }
+        clearMarks(document);
+        var vids = walk(document, [], 0);
+        var shown = [];
+        for (var i = 0; i < vids.length; i++) if (inViewport(vids[i])) shown.push(vids[i]);
+        if (shown.length !== 1) return { count: shown.length };
+        var v = shown[0];
+        try { v.setAttribute('data-mm-viewport-pip', '1'); } catch (eSet) {}
+        var ids = mediaIDs(v);
+        var resources = [];
+        if (ids.length) {
+          try {
+            var entries = performance.getEntriesByType('resource') || [];
+            var start = Math.max(0, entries.length - 40);
+            for (var r = entries.length - 1; r >= start && resources.length < 8; r--) {
+              var name = entries[r].name || '';
+              if (name.indexOf(ids[0]) !== -1) resources.push(name);
+            }
+          } catch (eRes) {}
+        }
+        return {
+          count: 1,
+          mediaID: ids.length ? ids[0] : null,
+          statusID: statusID(v),
+          pageURL: String(location.href || ''),
+          currentSrc: httpSrc(v),
+          resources: resources,
+          youtubeID: youtubeID(v)
+        };
+      } catch (err) {
+        return { count: 0, err: String(err) };
+      }
+    })();
+    """
+
+    /// System PiP for a video already marked by the viewport scan. Skips the bridge probe.
+    private func enterMarkedViewportPictureInPicture(
+        showFailureToast: Bool,
+        completion: ((Bool) -> Void)?
+    ) {
+        guard let webView else {
+            completion?(false)
+            return
+        }
+        suppressPipClaimUntil = nil
+        MediaPlaybackSupport.configureAudioSessionIfNeeded()
+        persistPipPrefer(true)
+        webView.evaluateJavaScript(Self.markedViewportEnterJS) { [weak self] result, _ in
+            DispatchQueue.main.async {
+                guard let self else {
+                    completion?(false)
+                    return
+                }
+                let dict = result as? [String: Any]
+                let ok = (dict?["ok"] as? Bool) ?? false
+                if ok {
+                    self.setPictureInPictureActive(true)
+                    completion?(true)
+                    return
+                }
+                self.enterPictureInPictureFromUserAction(showFailureToast: showFailureToast) { fallbackOK in
+                    completion?(fallbackOK)
+                }
+            }
+        }
+    }
+
+    private static let markedViewportEnterJS = """
+    (function(){
+      function find(root, depth) {
+        if (!root || depth > 2) return null;
+        try {
+          var hit = root.querySelector('video[data-mm-viewport-pip="1"]');
+          if (hit) return hit;
+        } catch (e) {}
+        try {
+          var hosts = root.querySelectorAll('ytd-player, ytd-reel-video-renderer, [data-testid="videoPlayer"], #movie_player');
+          var n = Math.min(hosts.length, 8);
+          for (var i = 0; i < n; i++) {
+            if (hosts[i].shadowRoot) {
+              var nested = find(hosts[i].shadowRoot, depth + 1);
+              if (nested) return nested;
+            }
+          }
+        } catch (e2) {}
+        return null;
+      }
+      var v = find(document, 0);
+      if (!v) return { ok: false, stage: 'noMark' };
+      try { v.play(); } catch (ePlay) {}
+      var support = null;
+      try {
+        if (typeof v.webkitSupportsPresentationMode === 'function') {
+          support = !!v.webkitSupportsPresentationMode('picture-in-picture');
+        }
+      } catch (eSup) {}
+      var claimed = false;
+      try {
+        if (support !== false && v.webkitSetPresentationMode) {
+          v.webkitSetPresentationMode('picture-in-picture');
+          claimed = true;
+        } else if (v.requestPictureInPicture) {
+          v.requestPictureInPicture();
+          claimed = true;
+        }
+      } catch (eEnter) {}
+      var inPip = false;
+      try {
+        inPip = v.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === v;
+      } catch (eMode) {}
+      return { ok: !!(claimed || inPip), stage: (claimed || inPip) ? 'viewportFast' : 'viewportFail', inPip: inPip };
+    })();
+    """
 
     /// Menu / floating chip entry — ensures the JS bridge is live, then requests system PiP.
     func enterPictureInPictureFromUserAction(
@@ -2268,8 +2711,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
 
         if event == "playing" || event == "play" {
             _ = pageMediaProbe.notePlaying(pageURL: pageURL, statusID: statusID, currentSrc: currentSrc)
-            maybeHandoffYouTubeToNativePlayer(reason: "pageMedia.\(event)")
-            maybeHandoffXToNativePlayer(reason: "pageMedia.\(event)")
+            // Playback stays on the page until the user taps the PiP button.
         }
         // Auto toast disabled — Save / Watch Later are user-triggered.
     }
@@ -2301,23 +2743,16 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         PipProbe.log("xNative.suppress", ["why": "userClose", "host": webView?.url?.host ?? "?"])
     }
 
-    /// Custom player needs one combined audio+video file. Otherwise the page's system PiP takes over.
+    /// Custom player needs one combined audio+video file. Callers that came from a PiP tap fall back themselves.
     private func finishCustomPlayerAttempt(_ used: Bool, completion: ((Bool) -> Void)?) {
-        if used {
-            completion?(true)
-            return
-        }
-        if let completion {
-            completion(false)
-            return
-        }
-        enterPictureInPictureFromUserAction(showFailureToast: false, completion: nil)
+        completion?(used)
     }
 
     /// Opens the built-in player for an X/Twitter stream discovered via PageMediaProbe (online only).
     func attemptXNativePlayback(
         reason: String,
         force: Bool,
+        trustCurrentProbe: Bool = false,
         completion: ((Bool) -> Void)? = nil
     ) {
         guard AppSettings.xNativePlayerEnabled else {
@@ -2401,8 +2836,8 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
 
             if tryStart() { return }
 
-            // Probe often lands a beat after play — retry a few times before giving up.
-            let delays: [TimeInterval] = force ? [0.35, 0.9, 1.8] : [0.45, 1.2]
+            // A fresh viewport sample already looked. Waiting here only delays system PiP.
+            let delays: [TimeInterval] = trustCurrentProbe ? [] : (force ? [0.35, 0.9, 1.8] : [0.45, 1.2])
             func schedule(_ index: Int) {
                 guard index < delays.count else {
                     PipProbe.log("xNative.miss", ["id": statusId, "reason": reason])
@@ -2423,7 +2858,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             schedule(0)
         }
 
-        if force, let webView {
+        if force, let webView, !trustCurrentProbe {
             webView.evaluateJavaScript("window.__mmVisibleMedia && window.__mmVisibleMedia()") { [weak self] result, _ in
                 DispatchQueue.main.async {
                     guard let self else {
@@ -2465,6 +2900,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     func attemptYouTubeNativePlayback(
         reason: String,
         force: Bool,
+        overrideVideoId: String? = nil,
         completion: ((Bool) -> Void)? = nil
     ) {
         guard AppSettings.youtubeNativePlayerEnabled else {
@@ -2478,7 +2914,8 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             completion?(false)
             return
         }
-        guard let videoId = YouTubeStreamResolver.videoId(from: pageURL) else {
+        let videoId = overrideVideoId ?? YouTubeStreamResolver.videoId(from: pageURL)
+        guard let videoId else {
             PipProbe.log("ytNative.skip", ["why": "noVideoId", "reason": reason])
             completion?(false)
             return
@@ -2642,22 +3079,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     MediaPlaybackSupport.configureAudioSessionIfNeeded()
-                    if AppSettings.youtubeNativePlayerEnabled,
-                       YouTubeDarkMode.isYouTube(self.webView?.url),
-                       !YouTubeDarkMode.isYouTubeMusic(self.webView?.url)
-                    {
-                        // Handoff to built-in player instead of yielding to the in-page player.
-                        self.attemptYouTubeNativePlayback(reason: "userPlay", force: false, completion: nil)
-                        PipSession.handleTrustedUserPlay(from: self)
-                        return
-                    }
-                    if AppSettings.xNativePlayerEnabled,
-                       XSiteProbe.isStatusPermalink(self.webView?.url)
-                    {
-                        self.attemptXNativePlayback(reason: "userPlay", force: false, completion: nil)
-                        PipSession.handleTrustedUserPlay(from: self)
-                        return
-                    }
+                    // Page play does not start PiP. A tap on the PiP button does.
                     // Trusted page play exits custom float so inline video can take over.
                     CustomPipController.shared.dismissForPageUserPlay(from: self)
                     PipSession.handleTrustedUserPlay(from: self)

@@ -1094,7 +1094,12 @@ final class PageMediaProbe {
   }
 
   window.__mmVisibleMedia = function() {
-    var shown = visiblePlayingVideo() || visibleVideo();
+    var marked = null;
+    try {
+      var nodes = document.querySelectorAll('video[data-mm-viewport-pip="1"]');
+      if (nodes && nodes.length) marked = nodes[0];
+    } catch (eMark) {}
+    var shown = marked || visiblePlayingVideo() || visibleVideo();
     if (!shown) return null;
     var ids = visibleMediaIDs(shown);
     return {
