@@ -78,6 +78,9 @@ final class AccountHubViewController: UIViewController, UIScrollViewDelegate {
         super.viewWillAppear(animated)
         updatePremiumButtonVisibility()
         applyResolvedSpaceChrome()
+        if !DefaultBrowserFeature.shouldShowSetDefaultPrompt {
+            pageViews.forEach { $0.hideDefaultBrowserPromo() }
+        }
     }
 
     func applySpaceChrome(spaceColor: UIColor?) {
@@ -239,7 +242,7 @@ final class AccountHubViewController: UIViewController, UIScrollViewDelegate {
         for container in list {
             let page = SpaceHomePageView(
                 container: container,
-                showsDefaultBrowserPromo: DefaultBrowserFeature.isEnabled
+                showsDefaultBrowserPromo: DefaultBrowserFeature.shouldShowSetDefaultPrompt
             )
             page.onOpenURL = { [weak self] url, accountID in
                 guard let self else { return }
@@ -505,6 +508,10 @@ private final class SpaceHomePageView: UIView {
     private let shortcutsGrid = UIStackView()
     private let titleBandGuide = UILayoutGuide()
     private var promoView: UIView?
+
+    func hideDefaultBrowserPromo() {
+        promoView?.isHidden = true
+    }
     private let showsDefaultBrowserPromo: Bool
     private var isEditing = false
     private var isUpdatingPager = false

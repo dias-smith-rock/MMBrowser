@@ -58,7 +58,7 @@ final class MenuViewController: UIViewController {
         }
 
         // Hidden until Apple grants `com.apple.developer.web-browser`.
-        if DefaultBrowserFeature.isEnabled {
+        if DefaultBrowserFeature.shouldShowSetDefaultPrompt {
             stack.addArrangedSubview(makeDefaultBrowserCard())
         }
         stack.addArrangedSubview(makeGridCard(items: libraryItems()))

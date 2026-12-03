@@ -6,6 +6,40 @@ import UIKit
 /// The Mac bundle (`com.goodcraft.browser-mac`) does not have this entitlement.
 enum DefaultBrowserFeature {
     static var isEnabled: Bool { !MacMVPFlags.isMacCatalyst }
+
+    /// Alert, menu card, and home banner. Hidden once the system says this app is the default browser.
+    static var shouldShowSetDefaultPrompt: Bool {
+        isEnabled && !isCurrentDefaultBrowser
+    }
+
+    private static let cacheKey = "defaultBrowser.knownDefault"
+    private static let retryAfterKey = "defaultBrowser.statusRetryAfter"
+
+    /// Last answer from the system, refreshed when the rate limit allows.
+    static var isCurrentDefaultBrowser: Bool {
+        refreshStatusIfNeeded()
+        return UserDefaults.standard.bool(forKey: cacheKey)
+    }
+
+    static func refreshStatusIfNeeded() {
+        guard isEnabled else { return }
+        #if !targetEnvironment(macCatalyst)
+        guard #available(iOS 18.2, *) else { return }
+        let defaults = UserDefaults.standard
+        if let retryAfter = defaults.object(forKey: retryAfterKey) as? Date, Date() < retryAfter {
+            return
+        }
+        do {
+            let isDefault = try UIApplication.shared.isDefault(.webBrowser)
+            defaults.set(isDefault, forKey: cacheKey)
+            defaults.removeObject(forKey: retryAfterKey)
+        } catch {
+            let ns = error as NSError
+            let retry = ns.userInfo[UIApplication.CategoryDefaultError.retryAvailableDateErrorKey] as? Date
+            defaults.set(retry ?? Date().addingTimeInterval(60 * 60), forKey: retryAfterKey)
+        }
+        #endif
+    }
 }
 
 enum AppSettings {

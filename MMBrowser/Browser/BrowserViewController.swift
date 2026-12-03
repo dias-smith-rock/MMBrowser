@@ -322,6 +322,7 @@ final class BrowserViewController: UIViewController {
     }
 
     @objc private func appDidBecomeActive() {
+        DefaultBrowserFeature.refreshStatusIfNeeded()
         restoreChromeAfterResume()
         DispatchQueue.main.async { [weak self] in
             self?.restoreChromeAfterResume()
@@ -646,7 +647,7 @@ final class BrowserViewController: UIViewController {
 
     private func maybePresentDefaultBrowserPrompt() {
         guard presentedViewController == nil else { return }
-        guard DefaultBrowserFeature.isEnabled, !AppSettings.didShowDefaultBrowserPrompt else { return }
+        guard DefaultBrowserFeature.shouldShowSetDefaultPrompt, !AppSettings.didShowDefaultBrowserPrompt else { return }
         let days = Date().timeIntervalSince(AppSettings.firstLaunchDate) / 86_400
         let inWindow = days >= 1 && days <= 3
         let hasSecondSpace = tabManager.sortedContainers.count >= 2

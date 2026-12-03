@@ -45,7 +45,7 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 | **History suggestions** | Address-bar suggestions from recent visits (deduped by site for autocomplete). |
 | **Bookmarks** | Save and open bookmarks (isolated per Space). |
 | **History** | Browsing history (isolated per Space). |
-| **Default browser** | iOS app (`com.goodcraft.browser`) includes `com.apple.developer.web-browser`. Info.plist registers `http`/`https` (plus `xbrowser`) and opens those links in a tab. Settings, menu, and home show “Make X Browser the default browser”; a dismissible prompt opens iPhone Default Apps (iOS 18.3+) or this app’s Settings. Not offered on the Mac build. Custom wallpaper uses the privacy-preserving Photos picker (no `NSPhotoLibraryUsageDescription`); screenshots only use Add-only photo access. |
+| **Default browser** | iOS app (`com.goodcraft.browser`) includes `com.apple.developer.web-browser`. Info.plist registers `http`/`https` (plus `xbrowser`) and opens those links in a tab. Settings stays available. The menu, home banner, and dismissible prompt are hidden when the app is already the default browser (iOS 18.2+). The prompt opens iPhone Default Apps (iOS 18.3+) or this app’s Settings. Not offered on the Mac build. Custom wallpaper uses the privacy-preserving Photos picker (no `NSPhotoLibraryUsageDescription`); screenshots only use Add-only photo access. |
 | **Search engines** | Privacy-friendly (DuckDuckGo) and General groups. One-time picker does not change an existing engine until Continue. |
 | **HTTPS First** | Prefer HTTPS navigation by default; no automatic HTTP fallback. |
 | **Site camera & microphone** | Websites can request camera/microphone (e.g. Facebook Take Photo); the system permission prompt is shown. |
