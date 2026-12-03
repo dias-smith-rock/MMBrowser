@@ -29,6 +29,10 @@ final class TabSwitcherViewController: UIViewController {
     private let addSpaceButton = UIButton(type: .system)
     private let settingsButton = UIButton(type: .system)
     private let spaceSwipe = UIPanGestureRecognizer()
+    private var spaceDragSnapshot: UIView?
+    private var spaceDragOriginID: UUID?
+    private var spaceDragStep: Int = 0
+    private var spaceDragPreviewID: UUID?
     private let bottomBar = UIView()
     private let privateButton = UIButton(type: .system)
     private let doneButton = UIButton(type: .system)
@@ -315,6 +319,8 @@ final class TabSwitcherViewController: UIViewController {
             make.leading.trailing.equalToSuperview()
             make.bottom.equalTo(topBar.snp.top)
         }
+        view.bringSubviewToFront(topBar)
+        view.bringSubviewToFront(bottomBar)
         contentStack.snp.makeConstraints { make in
             make.edges.equalToSuperview()
             make.width.equalTo(mainScroll)
@@ -471,9 +477,7 @@ final class TabSwitcherViewController: UIViewController {
 
         let symbolConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)
         privateButton.setImage(UIImage(systemName: "eyeglasses", withConfiguration: symbolConfig), for: .normal)
-        privateButton.setTitle(" Private", for: .normal)
-        privateButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-        privateButton.contentHorizontalAlignment = .leading
+        privateButton.setTitle(nil, for: .normal)
         privateButton.accessibilityLabel = "Private Browsing"
         privateButton.accessibilityHint = "No lasting history or cookies. Downloads are off. Does not hide your IP."
         privateButton.addTarget(self, action: #selector(privateTapped), for: .touchUpInside)
@@ -494,10 +498,24 @@ final class TabSwitcherViewController: UIViewController {
         doneButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
         doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)
 
-        bottomBar.addSubview(privateButton)
-        bottomBar.addSubview(eraseButton)
-        bottomBar.addSubview(addButton)
-        bottomBar.addSubview(doneButton)
+        let bottomItems = [privateButton, eraseButton, addButton, doneButton]
+        let bottomStack = UIStackView()
+        bottomStack.axis = .horizontal
+        bottomStack.alignment = .center
+        bottomStack.distribution = .fill
+        var spacers: [UIView] = []
+        func addSpacer() {
+            let spacer = UIView()
+            bottomStack.addArrangedSubview(spacer)
+            spacers.append(spacer)
+        }
+        addSpacer()
+        for (index, item) in bottomItems.enumerated() {
+            bottomStack.addArrangedSubview(item)
+            if index < bottomItems.count - 1 { addSpacer() }
+        }
+        addSpacer()
+        bottomBar.addSubview(bottomStack)
 
         bottomBar.snp.makeConstraints { make in
             make.leading.trailing.equalTo(view.safeAreaLayoutGuide)
@@ -510,25 +528,18 @@ final class TabSwitcherViewController: UIViewController {
             make.bottom.equalTo(bottomBar.snp.top)
             make.height.equalTo(52)
         }
-        privateButton.snp.makeConstraints { make in
-            make.leading.equalToSuperview().offset(16)
-            make.centerY.equalToSuperview()
-            make.height.equalTo(44)
+        bottomStack.snp.makeConstraints { make in
+            make.edges.equalToSuperview()
         }
-        eraseButton.snp.makeConstraints { make in
-            make.leading.equalTo(privateButton.snp.trailing).offset(4)
-            make.centerY.equalToSuperview()
-            make.width.height.equalTo(44)
+        for spacer in spacers.dropFirst() {
+            spacer.snp.makeConstraints { make in
+                make.width.equalTo(spacers[0])
+            }
         }
-        addButton.snp.makeConstraints { make in
-            make.center.equalToSuperview()
-            make.size.equalTo(44)
-        }
-        doneButton.snp.makeConstraints { make in
-            make.trailing.equalToSuperview().offset(-20)
-            make.centerY.equalToSuperview()
-            make.height.equalTo(44)
-        }
+        privateButton.snp.makeConstraints { $0.size.equalTo(44) }
+        eraseButton.snp.makeConstraints { $0.size.equalTo(44) }
+        addButton.snp.makeConstraints { $0.size.equalTo(44) }
+        doneButton.snp.makeConstraints { $0.height.equalTo(44) }
     }
 
     // MARK: - Reload / layout mode
@@ -954,85 +965,191 @@ final class TabSwitcherViewController: UIViewController {
     @objc private func spacePillTapped(_ sender: UIButton) {
         let containers = tabManager.visibleContainers
         guard containers.indices.contains(sender.tag) else { return }
-        focusSpace(containers[sender.tag], slideForward: nil)
+        showSpace(containers[sender.tag], updateSession: true)
     }
 
-    /// Horizontal pan on the tab list. Left moves to the next Space, right to the previous.
+    /// Horizontal pan on the tab list. The page tracks the finger, then settles on release.
     @objc private func handleSpaceSwipe(_ pan: UIPanGestureRecognizer) {
-        guard pan.state == .ended else { return }
-        guard !showingIncognito else { return }
-        let translation = pan.translation(in: mainScroll)
-        let velocity = pan.velocity(in: mainScroll)
-        let raw = abs(velocity.x) > 450 ? velocity.x : translation.x
-        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let directed = rtl ? -raw : raw
-        if directed < -48 {
-            selectAdjacentSpace(step: 1)
-        } else if directed > 48 {
-            selectAdjacentSpace(step: -1)
+        switch pan.state {
+        case .began:
+            beginSpaceDrag()
+            updateSpaceDrag(pan)
+        case .changed:
+            updateSpaceDrag(pan)
+        case .ended:
+            endSpaceDrag(pan, commit: true)
+        case .cancelled, .failed:
+            endSpaceDrag(pan, commit: false)
+        default:
+            break
         }
     }
 
-    private func selectAdjacentSpace(step: Int) {
-        let containers = tabManager.visibleContainers
-        guard let index = containers.firstIndex(where: { $0.id == focusedSpaceID }) else { return }
-        let next = index + step
-        guard containers.indices.contains(next) else {
-            nudgeSpaceContent(direction: step)
+    private func beginSpaceDrag() {
+        spaceDragSnapshot?.removeFromSuperview()
+        guard let snapshot = mainScroll.snapshotView(afterScreenUpdates: false) else { return }
+        snapshot.frame = mainScroll.frame
+        view.insertSubview(snapshot, aboveSubview: mainScroll)
+        view.bringSubviewToFront(topBar)
+        view.bringSubviewToFront(bottomBar)
+        spaceDragSnapshot = snapshot
+        spaceDragOriginID = focusedSpaceID
+        spaceDragStep = 0
+        spaceDragPreviewID = nil
+        mainScroll.isScrollEnabled = false
+    }
+
+    private func updateSpaceDrag(_ pan: UIPanGestureRecognizer) {
+        guard let snapshot = spaceDragSnapshot else { return }
+        let dx = pan.translation(in: view).x
+        let width = max(mainScroll.bounds.width, 1)
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+
+        if abs(dx) >= 8 {
+            let towardTrailing = rtl ? dx > 0 : dx < 0
+            let step = towardTrailing ? 1 : -1
+            let shouldLock = spaceDragStep == 0 || abs(dx) >= 24
+            if shouldLock, spaceDragStep != step {
+                spaceDragStep = step
+                spaceDragPreviewID = nil
+            }
+        }
+
+        let neighbor = adjacentContainer(step: spaceDragStep)
+        if let neighbor {
+            if spaceDragPreviewID != neighbor.id {
+                showSpace(neighbor, updateSession: false)
+                mainScroll.contentOffset = .zero
+                spaceDragPreviewID = neighbor.id
+            }
+            let base = spaceDragIncomingBase(width: width)
+            snapshot.transform = CGAffineTransform(translationX: dx, y: 0)
+            mainScroll.transform = CGAffineTransform(translationX: dx + base, y: 0)
+        } else {
+            if spaceDragPreviewID != nil {
+                restoreSpaceDragOrigin()
+                spaceDragPreviewID = nil
+            }
+            snapshot.transform = CGAffineTransform(translationX: rubberBandOffset(dx, limit: width), y: 0)
+            mainScroll.transform = .identity
+        }
+    }
+
+    private func endSpaceDrag(_ pan: UIPanGestureRecognizer, commit: Bool) {
+        guard let snapshot = spaceDragSnapshot else {
+            resetSpaceDragChrome()
             return
         }
-        focusSpace(containers[next], slideForward: step > 0)
+        let dx = pan.translation(in: view).x
+        let velocity = pan.velocity(in: view).x
+        let width = max(mainScroll.bounds.width, 1)
+        let base = spaceDragIncomingBase(width: width)
+        let projected = dx + velocity * 0.2
+        // Positive when the finger has moved far enough toward the incoming page.
+        let travel = base == 0 ? 0 : (base > 0 ? -projected : projected)
+        let shouldCommit = commit
+            && spaceDragPreviewID != nil
+            && spaceDragStep != 0
+            && (travel > width * 0.22 || (travel > 24 && abs(velocity) > 850))
+        let targetDX: CGFloat = shouldCommit ? -base : 0
+        let distance = abs(targetDX - dx)
+        let duration = min(0.34, max(0.16, distance / max(abs(velocity), 900)))
+        UIView.animate(
+            withDuration: duration,
+            delay: 0,
+            usingSpringWithDamping: 0.9,
+            initialSpringVelocity: min(abs(velocity) / max(distance, 1), 2),
+            options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]
+        ) {
+            snapshot.transform = CGAffineTransform(translationX: targetDX, y: 0)
+            if self.spaceDragPreviewID != nil {
+                self.mainScroll.transform = CGAffineTransform(translationX: targetDX + base, y: 0)
+            } else {
+                self.mainScroll.transform = .identity
+            }
+        } completion: { _ in
+            if shouldCommit {
+                self.finishSpaceDragCommit()
+            } else {
+                self.finishSpaceDragCancel()
+            }
+        }
     }
 
-    private func focusSpace(_ container: BrowserContainer, slideForward: Bool?) {
-        let previousID = focusedSpaceID
-        if previousID != container.id {
-            SpaceLockStore.revokeUnlock(previousID)
+    private func finishSpaceDragCommit() {
+        let origin = spaceDragOriginID
+        resetSpaceDragChrome()
+        if let origin, origin != focusedSpaceID {
+            SpaceLockStore.revokeUnlock(origin)
         }
-        let changed = previousID != container.id
-        focusedSpaceID = container.id
-        let locked = SpaceLockStore.requiresUnlock(container.id)
-        if !locked {
-            _ = tabManager.switchToAccount(container.id)
-        }
-        if changed, let slideForward, !locked {
-            animateSpaceChange(forward: slideForward)
-        } else {
-            reload()
+        if !SpaceLockStore.requiresUnlock(focusedSpaceID) {
+            _ = tabManager.switchToAccount(focusedSpaceID)
         }
         scrollSelectedSpacePillIntoView(animated: true)
     }
 
-    private func animateSpaceChange(forward: Bool) {
-        let snapshot = mainScroll.snapshotView(afterScreenUpdates: false)
-        reload()
-        guard let snapshot, mainScroll.bounds.width > 1 else { return }
-        snapshot.frame = mainScroll.frame
-        view.insertSubview(snapshot, aboveSubview: mainScroll)
-        let travel = mainScroll.bounds.width
-        mainScroll.transform = CGAffineTransform(translationX: forward ? travel * 0.22 : -travel * 0.22, y: 0)
-        mainScroll.alpha = 0.35
-        UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-            snapshot.transform = CGAffineTransform(translationX: forward ? -travel : travel, y: 0)
-            snapshot.alpha = 0
-            self.mainScroll.transform = .identity
-            self.mainScroll.alpha = 1
-        } completion: { _ in
-            snapshot.removeFromSuperview()
-            self.mainScroll.transform = .identity
-            self.mainScroll.alpha = 1
-        }
+    private func finishSpaceDragCancel() {
+        restoreSpaceDragOrigin()
+        resetSpaceDragChrome()
+        scrollSelectedSpacePillIntoView(animated: true)
     }
 
-    private func nudgeSpaceContent(direction: Int) {
-        let dx: CGFloat = direction > 0 ? -12 : 12
-        UIView.animate(withDuration: 0.1, animations: {
-            self.mainScroll.transform = CGAffineTransform(translationX: dx, y: 0)
-        }, completion: { _ in
-            UIView.animate(withDuration: 0.16) {
-                self.mainScroll.transform = .identity
-            }
-        })
+    private func restoreSpaceDragOrigin() {
+        guard let origin = spaceDragOriginID,
+              origin != focusedSpaceID,
+              let container = tabManager.container(id: origin) else { return }
+        focusedSpaceID = container.id
+        reload()
+        mainScroll.contentOffset = .zero
+    }
+
+    private func resetSpaceDragChrome() {
+        spaceDragSnapshot?.removeFromSuperview()
+        spaceDragSnapshot = nil
+        spaceDragOriginID = nil
+        spaceDragStep = 0
+        spaceDragPreviewID = nil
+        mainScroll.transform = .identity
+        mainScroll.isScrollEnabled = true
+        view.bringSubviewToFront(topBar)
+        view.bringSubviewToFront(bottomBar)
+    }
+
+    /// Incoming page rests one screen to the right (`+width`) or left (`-width`).
+    private func spaceDragIncomingBase(width: CGFloat) -> CGFloat {
+        guard spaceDragStep != 0 else { return 0 }
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let fromRight = rtl ? spaceDragStep < 0 : spaceDragStep > 0
+        return fromRight ? width : -width
+    }
+
+    private func adjacentContainer(step: Int) -> BrowserContainer? {
+        guard step != 0 else { return nil }
+        let containers = tabManager.visibleContainers
+        let origin = spaceDragOriginID ?? focusedSpaceID
+        guard let index = containers.firstIndex(where: { $0.id == origin }) else { return nil }
+        let next = index + step
+        guard containers.indices.contains(next) else { return nil }
+        return containers[next]
+    }
+
+    private func rubberBandOffset(_ dx: CGFloat, limit: CGFloat) -> CGFloat {
+        let cap = max(limit, 1) * 0.28
+        let resisted = cap * (1 - (1 / (abs(dx) / cap + 1)))
+        return dx < 0 ? -resisted : resisted
+    }
+
+    private func showSpace(_ container: BrowserContainer, updateSession: Bool) {
+        let previousID = focusedSpaceID
+        if updateSession, previousID != container.id {
+            SpaceLockStore.revokeUnlock(previousID)
+        }
+        focusedSpaceID = container.id
+        if updateSession, !SpaceLockStore.requiresUnlock(container.id) {
+            _ = tabManager.switchToAccount(container.id)
+        }
+        reload()
+        scrollSelectedSpacePillIntoView(animated: updateSession)
     }
 
     private func scrollPendingSpacePillIntoView(animated: Bool) {
@@ -1336,9 +1453,9 @@ extension TabSwitcherViewController: UIGestureRecognizerDelegate {
         guard gestureRecognizer === spaceSwipe, let pan = gestureRecognizer as? UIPanGestureRecognizer else {
             return true
         }
-        guard !showingIncognito, !collectionView.hasActiveDrag else { return false }
+        guard !showingIncognito, !collectionView.hasActiveDrag, spaceDragSnapshot == nil else { return false }
         let velocity = pan.velocity(in: mainScroll)
-        return abs(velocity.x) > abs(velocity.y) * 1.35 && abs(velocity.x) > 80
+        return abs(velocity.x) > abs(velocity.y) * 1.15 && abs(velocity.x) > 30
     }
 }
 
