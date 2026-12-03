@@ -45,6 +45,8 @@ final class BrowserViewController: UIViewController {
     private var pageLoadProgress: Double = 0
     /// Keyboard overlap with this view (from bottom), in view coordinates.
     private var keyboardOverlap: CGFloat = 0
+    /// Home-indicator inset captured while active. Background resume briefly reports 0 and would jump the bar.
+    private var stableSafeBottom: CGFloat = 0
     private var backHistoryMenuView: UIView?
     /// Outside tap/pan recognizers that dismiss the Back history menu without blocking page gestures.
     private var backHistoryDismissGestures: [UIGestureRecognizer] = []
@@ -83,6 +85,7 @@ final class BrowserViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appLockSessionDidChange), name: .appLockSessionDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(pipProbeDumpTabs(_:)), name: PipProbe.dumpTabsNotification, object: nil)
         NotificationCenter.default.addObserver(
@@ -102,6 +105,7 @@ final class BrowserViewController: UIViewController {
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
+        updateChromeBottomOffset(animated: false)
         updateWebChromeContentInset()
     }
 
@@ -314,6 +318,56 @@ final class BrowserViewController: UIViewController {
 
     @objc private func appWillEnterForeground() {
         stopStickyPipBackgroundKeepAlive()
+        restoreChromeAfterResume()
+    }
+
+    @objc private func appDidBecomeActive() {
+        restoreChromeAfterResume()
+        DispatchQueue.main.async { [weak self] in
+            self?.restoreChromeAfterResume()
+        }
+    }
+
+    /// Drop a phantom keyboard lift and re-pin chrome using the last real home-indicator inset.
+    private func restoreChromeAfterResume() {
+        guard !browserHasActiveTextInput() else { return }
+        guard keyboardOverlap > 0 else {
+            updateChromeBottomOffset(animated: false)
+            return
+        }
+        keyboardOverlap = 0
+        updateChromeBottomOffset(animated: false)
+    }
+
+    private func browserHasActiveTextInput() -> Bool {
+        if addressBar.textField.isFirstResponder { return true }
+        if let webView = tabManager.selectedTab?.webController?.webView,
+           Self.subtreeContainsFirstResponder(webView) {
+            return true
+        }
+        return false
+    }
+
+    private static func subtreeContainsFirstResponder(_ view: UIView) -> Bool {
+        if view.isFirstResponder { return true }
+        for subview in view.subviews where subtreeContainsFirstResponder(subview) {
+            return true
+        }
+        return false
+    }
+
+    /// Bottom inset for chrome. Ignores the 0 that iOS reports while inactive, and keyboard-sized spikes.
+    private func effectiveSafeBottom() -> CGFloat {
+        let bottom = view.safeAreaInsets.bottom
+        let looksLikeHomeIndicator = bottom > 1 && bottom < 80
+        if looksLikeHomeIndicator {
+            stableSafeBottom = bottom
+            return bottom
+        }
+        if stableSafeBottom > 1 {
+            return stableSafeBottom
+        }
+        return bottom
     }
 
     @objc private func appLockSessionDidChange() {
@@ -737,7 +791,7 @@ final class BrowserViewController: UIViewController {
         chromeHost.snp.makeConstraints { make in
             make.leading.trailing.equalToSuperview()
             chromeHeightConstraint = make.height.equalTo(BrowserTheme.chromeHeight).constraint
-            chromeBottomConstraint = make.bottom.equalTo(view.safeAreaLayoutGuide.snp.bottom).constraint
+            chromeBottomConstraint = make.bottom.equalToSuperview().constraint
         }
         addressSuggestions.snp.makeConstraints { make in
             make.leading.trailing.equalToSuperview().inset(BrowserTheme.chromeCardInset + 8)
@@ -1161,16 +1215,16 @@ final class BrowserViewController: UIViewController {
     /// When compact, the domain pill sits near the physical bottom of the screen.
     private func updateChromeBottomOffset(animated: Bool) {
         guard !isBrowserChromeHiddenForHub else { return }
-        let safeBottom = view.safeAreaInsets.bottom
-        let liftAboveSafeArea = max(0, keyboardOverlap - safeBottom)
+        let safeBottom = effectiveSafeBottom()
         let offset: CGFloat
-        if liftAboveSafeArea > 0 {
-            offset = -liftAboveSafeArea
+        if keyboardOverlap > 0 {
+            // Distance from the physical bottom, so the bar clears the keyboard.
+            offset = -keyboardOverlap
         } else if isChromeCollapsed {
-            // Move down into the home-indicator band so the pill floats at screen bottom.
-            offset = max(0, safeBottom - 10)
+            // Pill floats just above the physical bottom, inside the home-indicator band.
+            offset = -10
         } else {
-            offset = 0
+            offset = -safeBottom
         }
         chromeBottomConstraint?.update(offset: offset)
 
@@ -1184,6 +1238,15 @@ final class BrowserViewController: UIViewController {
     }
 
     @objc private func keyboardWillChange(_ notification: Notification) {
+        // Resume from another app delivers a stale keyboard frame and lifts the address bar.
+        guard UIApplication.shared.applicationState == .active else { return }
+        guard browserHasActiveTextInput() else {
+            if keyboardOverlap > 0 {
+                keyboardOverlap = 0
+                updateChromeBottomOffset(animated: false)
+            }
+            return
+        }
         guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let converted = view.convert(frame, from: nil)
         let overlap = max(0, view.bounds.maxY - converted.minY)
@@ -1304,7 +1367,7 @@ final class BrowserViewController: UIViewController {
 
     /// Keep page content scrollable above the floating chrome; page paints through the home-indicator band.
     private func updateWebChromeContentInset() {
-        let safeBottom = view.safeAreaInsets.bottom
+        let safeBottom = effectiveSafeBottom()
         let chromeBottom: CGFloat
         if isBrowserChromeHiddenForHub || isImmersiveBrowsing || chromeHost.isHidden {
             chromeBottom = 0
@@ -3526,6 +3589,16 @@ extension BrowserViewController: MenuViewControllerDelegate {
                !YouTubeDarkMode.isYouTubeMusic(web.webView?.url)
             {
                 web.attemptYouTubeNativePlayback(reason: "menu.pip", force: true) { [weak self] used in
+                    guard let self, !used else { return }
+                    self.startLegacyPictureInPicture(from: web)
+                }
+                return
+            }
+            // X/Twitter: use discovered twimg stream in the built-in player when available.
+            if AppSettings.xNativePlayerEnabled,
+               XSiteProbe.isXHost(web.webView?.url?.host?.lowercased() ?? "")
+            {
+                web.attemptXNativePlayback(reason: "menu.pip", force: true) { [weak self] used in
                     guard let self, !used else { return }
                     self.startLegacyPictureInPicture(from: web)
                 }

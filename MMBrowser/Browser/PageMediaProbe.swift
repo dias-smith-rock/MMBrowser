@@ -125,11 +125,22 @@ final class PageMediaProbe {
         bestOfflineCandidate
     }
 
+    /// Candidates for the tweet/watch item currently in view. Other posts' streams stay out.
+    private var playbackCandidates: [PageMediaCandidate] {
+        guard let statusID, !statusID.isEmpty else { return candidates }
+        return candidates.filter { $0.statusID == statusID }
+    }
+
     /// Prefer the URL the player is using; otherwise prefer HLS masters over preview MP4s.
     var bestOfflineCandidate: PageMediaCandidate? {
+        let pool = playbackCandidates
         if let pinned = pinnedPlaybackURL, !Self.isJunkOfflineURL(pinned), !Self.isLikelyPreviewURL(pinned) {
-            if let match = candidates.first(where: { Self.dedupeKey(for: $0.url) == Self.dedupeKey(for: pinned) }) {
+            if let match = pool.first(where: { Self.dedupeKey(for: $0.url) == Self.dedupeKey(for: pinned) }) {
                 return match
+            }
+            // A pin from another post must not override the video on this page.
+            guard statusID == nil || statusID?.isEmpty == true else { /* fall through */ 
+                return rankedBest(in: pool)
             }
             let isHLS = pinned.pathExtension.lowercased() == "m3u8"
                 || pinned.absoluteString.lowercased().contains(".m3u8")
@@ -143,8 +154,33 @@ final class PageMediaProbe {
                 discoveredAt: Date()
             )
         }
-        let progressive = bestProgressiveCandidate
-        let hls = bestHLSCandidate
+        return rankedBest(in: pool)
+    }
+
+    private func rankedBest(in pool: [PageMediaCandidate]) -> PageMediaCandidate? {
+        let progressive = pool
+            .filter { !$0.isHLS && !Self.isCMAFFragmentURL($0.url) && !Self.isJunkOfflineURL($0.url) }
+            .sorted { lhs, rhs in
+                if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
+                return lhs.discoveredAt > rhs.discoveredAt
+            }
+            .first
+        let hlsPool = pool.filter { $0.isHLS && !Self.isJunkOfflineURL($0.url) }
+        let hls: PageMediaCandidate? = {
+            let scoped: [PageMediaCandidate]
+            if let mediaID = preferredMediaID, !mediaID.isEmpty {
+                let matched = hlsPool.filter { Self.mediaID(from: $0.url) == mediaID }
+                scoped = matched.isEmpty ? hlsPool : matched
+            } else {
+                scoped = hlsPool
+            }
+            let masters = scoped.filter { Self.isHLSMasterURL($0.url) }
+            let ranked = masters.isEmpty ? scoped : masters
+            return ranked.sorted { lhs, rhs in
+                if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
+                return lhs.discoveredAt > rhs.discoveredAt
+            }.first
+        }()
         // Many players expose a low-quality progressive preview while the real stream is HLS.
         if let hls {
             if progressive == nil || Self.isLikelyPreviewURL(progressive!.url) || Self.isHLSMasterURL(hls.url) {
@@ -155,7 +191,7 @@ final class PageMediaProbe {
             }
         }
         return progressive ?? hls
-            ?? candidates.sorted { lhs, rhs in
+            ?? pool.sorted { lhs, rhs in
                 if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
                 return lhs.discoveredAt > rhs.discoveredAt
             }.first
@@ -179,7 +215,7 @@ final class PageMediaProbe {
     }
 
     var bestProgressiveCandidate: PageMediaCandidate? {
-        candidates
+        playbackCandidates
             .filter { !$0.isHLS && !Self.isCMAFFragmentURL($0.url) && !Self.isJunkOfflineURL($0.url) }
             .sorted { lhs, rhs in
                 if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
@@ -189,7 +225,7 @@ final class PageMediaProbe {
     }
 
     var bestHLSCandidate: PageMediaCandidate? {
-        let hls = candidates.filter { $0.isHLS && !Self.isJunkOfflineURL($0.url) }
+        let hls = playbackCandidates.filter { $0.isHLS && !Self.isJunkOfflineURL($0.url) }
         let scoped: [PageMediaCandidate]
         if let mediaID = preferredMediaID, !mediaID.isEmpty {
             let matched = hls.filter { Self.mediaID(from: $0.url) == mediaID }
@@ -363,7 +399,17 @@ final class PageMediaProbe {
         let trimmedID = statusID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedID = (trimmedID?.isEmpty == false ? trimmedID : nil)
             ?? Self.videoID(fromPageURL: pageURL)
-        if let resolvedID, !resolvedID.isEmpty { self.statusID = resolvedID }
+        if let resolvedID, !resolvedID.isEmpty {
+            if self.statusID != resolvedID {
+                pinnedPlaybackURL = nil
+                preferredMediaID = nil
+                candidates.removeAll { candidate in
+                    guard let id = candidate.statusID, !id.isEmpty else { return true }
+                    return id != resolvedID
+                }
+            }
+            self.statusID = resolvedID
+        }
     }
 
     @discardableResult
@@ -585,10 +631,22 @@ final class PageMediaProbe {
         if isJunkOfflineURL(url) { return false }
         let path = url.path.lowercased()
         let full = url.absoluteString.lowercased()
+        let host = url.host?.lowercased() ?? ""
         let ext = url.pathExtension.lowercased()
         if ["mp4", "m3u8", "webm", "mov"].contains(ext) { return true }
         if full.contains(".mp4") || full.contains(".m3u8") || full.contains(".webm") { return true }
         if path.contains("/hls/") || full.contains("master.m3u8") || path.hasSuffix(".m3u8") { return true }
+        // X/Twitter CDN: progressive + HLS masters often omit a clean path extension.
+        if host.contains("twimg.com") || host.contains("video.twimg.com") {
+            if path.contains("/ext_tw_video/")
+                || path.contains("/amplify_video/")
+                || path.contains("/tweet_video/")
+                || path.contains("/pu/vid/")
+                || path.contains("/pl/")
+            {
+                return true
+            }
+        }
         // Path tokens that usually mean a playable stream (not a site allowlist).
         if path.contains("/video/") || path.contains("/videos/") || path.contains("/media/")
             || path.contains("/stream/") || path.contains("/play/") {
@@ -698,8 +756,18 @@ final class PageMediaProbe {
   }
 
   function nearestStatusID(video) {
+    try {
+      var article = video && video.closest && (video.closest('article') || video.closest('[data-testid="tweet"]'));
+      if (article) {
+        var link = article.querySelector('a[href*="/status/"]');
+        if (link && link.href) {
+          var fromArticle = videoIDFromHref(link.href);
+          if (fromArticle) return fromArticle;
+        }
+      }
+    } catch (e) {}
     var node = video;
-    for (var i = 0; i < 12 && node; i++) {
+    for (var i = 0; i < 8 && node; i++) {
       try {
         var a = node.querySelector && node.querySelector('a[href*="/status/"], a[href*="/video"], a[href*="/watch"], a[href*="/embed/"], a[href*="/v/"], a[href*="?v="]');
         if (a && a.href) {
@@ -710,10 +778,33 @@ final class PageMediaProbe {
           var id2 = videoIDFromHref(node.href);
           if (id2) return id2;
         }
-      } catch (e) {}
+      } catch (e2) {}
       node = node.parentElement;
     }
     return videoIDFromHref(location.href);
+  }
+
+  function noteNavigationEpoch() {
+    window.__mmMediaEpoch = (window.performance && performance.now) ? performance.now() : Date.now();
+  }
+  if (!window.__mmMediaEpochHooked) {
+    window.__mmMediaEpochHooked = true;
+    noteNavigationEpoch();
+    try {
+      var _push = history.pushState;
+      var _replace = history.replaceState;
+      history.pushState = function() {
+        var result = _push.apply(this, arguments);
+        noteNavigationEpoch();
+        return result;
+      };
+      history.replaceState = function() {
+        var result = _replace.apply(this, arguments);
+        noteNavigationEpoch();
+        return result;
+      };
+    } catch (eHist) {}
+    window.addEventListener('popstate', noteNavigationEpoch);
   }
 
   function httpSrc(video) {
@@ -746,10 +837,39 @@ final class PageMediaProbe {
         || lower.indexOf('master.m3u8') !== -1) {
       return true;
     }
+    // X/Twitter CDN paths (extension sometimes buried in query).
+    if (lower.indexOf('twimg.com') !== -1) {
+      if (lower.indexOf('/ext_tw_video/') !== -1 || lower.indexOf('/amplify_video/') !== -1
+          || lower.indexOf('/tweet_video/') !== -1 || lower.indexOf('/pu/vid/') !== -1
+          || lower.indexOf('/pl/') !== -1) {
+        return true;
+      }
+    }
     return false;
   }
 
-  function collectResourceCandidates() {
+  function scrapeMediaHTML(html, push, limit) {
+    if (!html) return;
+    var re = /https?:\/\/[^"'\\\s<>]+(?:\.m3u8|\.mp4|\.webm)[^"'\\\s<>]*/gi;
+    var m;
+    while ((m = re.exec(html)) && limit() ) push(m[0]);
+    var tw = /https?:\/\/[^"'\\\s<>]*twimg\.com\/[^"'\\\s<>]*(?:ext_tw_video|amplify_video|tweet_video)[^"'\\\s<>]*/gi;
+    while ((m = tw.exec(html)) && limit()) push(m[0]);
+    var keys = [
+      /"videoUrl"\s*:\s*"(https?:[^"]+)"/gi,
+      /"contentUrl"\s*:\s*"(https?:[^"]+)"/gi,
+      /"hlsUrl"\s*:\s*"(https?:[^"]+)"/gi,
+      /"playback_url"\s*:\s*"(https?:[^"]+)"/gi,
+      /"playbackUrl"\s*:\s*"(https?:[^"]+)"/gi,
+      /"src"\s*:\s*"(https?:[^"]+\.m3u8[^"]*)"/gi
+    ];
+    for (var k = 0; k < keys.length; k++) {
+      var km;
+      while ((km = keys[k].exec(html)) && limit()) push(km[1]);
+    }
+  }
+
+  function collectResourceCandidates(video) {
     var out = [];
     var seen = {};
     function push(u) {
@@ -759,29 +879,68 @@ final class PageMediaProbe {
       seen[u] = 1;
       out.push(u);
     }
+    function underLimit() { return out.length < 20; }
+    var root = null;
+    try {
+      root = video && video.closest && (video.closest('article') || video.closest('[data-testid="tweet"]'));
+    } catch (e) {}
+    if (root) {
+      try { scrapeMediaHTML(String(root.innerHTML || ''), push, underLimit); } catch (e2) {}
+    }
+    // Only streams requested after the latest in-page navigation, so a previous post cannot win.
     try {
       var entries = performance.getEntriesByType('resource') || [];
-      for (var i = 0; i < entries.length; i++) push(entries[i].name);
-    } catch (e) {}
+      var epoch = window.__mmMediaEpoch || 0;
+      for (var i = entries.length - 1; i >= 0 && underLimit(); i--) {
+        var entry = entries[i];
+        if (epoch && entry.startTime < epoch - 200) break;
+        push(entry.name);
+      }
+    } catch (e3) {}
+    if (!root && out.length === 0) {
+      try {
+        scrapeMediaHTML(String(document.documentElement && document.documentElement.innerHTML || ''), push, underLimit);
+      } catch (e4) {}
+    }
+    return out.slice(-20);
+  }
+
+  function visiblePlayingVideo() {
+    var best = null;
+    var bestArea = 0;
     try {
-      var html = String(document.documentElement && document.documentElement.innerHTML || '');
-      var re = /https?:\/\/[^"'\\\s<>]+(?:\.m3u8|\.mp4|\.webm)[^"'\\\s<>]*/gi;
-      var m;
-      while ((m = re.exec(html)) && out.length < 50) push(m[0]);
-      // Common embedded player JSON keys (quality variants / HLS masters).
-      var keys = [
-        /"videoUrl"\s*:\s*"(https?:[^"]+)"/gi,
-        /"contentUrl"\s*:\s*"(https?:[^"]+)"/gi,
-        /"hlsUrl"\s*:\s*"(https?:[^"]+)"/gi,
-        /"src"\s*:\s*"(https?:[^"]+\.m3u8[^"]*)"/gi
-      ];
-      for (var k = 0; k < keys.length; k++) {
-        var kr = keys[k];
-        var km;
-        while ((km = kr.exec(html)) && out.length < 60) push(km[1]);
+      var vids = document.querySelectorAll('video');
+      for (var i = 0; i < vids.length; i++) {
+        var v = vids[i];
+        if (!v || v.paused || v.ended) continue;
+        var r = v.getBoundingClientRect();
+        var w = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+        var h = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+        var area = w * h;
+        if (area > bestArea) { bestArea = area; best = v; }
       }
     } catch (e) {}
-    return out.slice(-50);
+    return best;
+  }
+
+  function visibleVideo() {
+    var playing = visiblePlayingVideo();
+    if (playing) return playing;
+    var best = null;
+    var bestArea = 0;
+    try {
+      var vids = document.querySelectorAll('video');
+      for (var i = 0; i < vids.length; i++) {
+        var v = vids[i];
+        if (!v) continue;
+        var r = v.getBoundingClientRect();
+        var w = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+        var h = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+        var area = w * h;
+        if (area > bestArea) { bestArea = area; best = v; }
+      }
+    } catch (e) {}
+    return bestArea > 800 ? best : null;
   }
 
   function firstVideo() {
@@ -795,8 +954,8 @@ final class PageMediaProbe {
   }
 
   function report(eventName, video, extra) {
-    var v = video || firstVideo();
-    var resources = collectResourceCandidates();
+    var v = video || visibleVideo() || firstVideo();
+    var resources = collectResourceCandidates(v);
     var payload = {
       event: eventName || 'playing',
       pageURL: String(location.href || ''),
@@ -838,10 +997,12 @@ final class PageMediaProbe {
   document.addEventListener('click', function() {
     setTimeout(function() {
       scan();
-      report('playing', firstVideo());
+      var shown = visibleVideo();
+      if (shown) report('playing', shown);
     }, 300);
     setTimeout(function() {
-      report('playing', firstVideo());
+      var shown = visibleVideo();
+      if (shown) report('playing', shown);
     }, 1200);
   }, true);
 
@@ -850,14 +1011,8 @@ final class PageMediaProbe {
 
   setInterval(function() {
     try {
-      var vids = document.querySelectorAll('video');
-      for (var i = 0; i < vids.length; i++) {
-        var v = vids[i];
-        if (v && !v.paused && !v.ended && v.readyState >= 2) {
-          report('playing', v);
-          break;
-        }
-      }
+      var v = visiblePlayingVideo();
+      if (v) report('playing', v);
     } catch (e) {}
   }, 1500);
 })();

@@ -45,7 +45,7 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 | **History suggestions** | Address-bar suggestions from recent visits (deduped by site for autocomplete). |
 | **Bookmarks** | Save and open bookmarks (isolated per Space). |
 | **History** | Browsing history (isolated per Space). |
-| **Default browser** | Hidden until Apple grants `com.apple.developer.web-browser`. Info.plist registers `http`/`https` (plus `xbrowser`) and opens those links directly in a tab. Custom wallpaper uses the privacy-preserving Photos picker (no `NSPhotoLibraryUsageDescription`); screenshots only use Add-only photo access. When enabled: Settings row, menu/home promo, and a dismissible prompt that opens iPhone Default Apps / app Settings. |
+| **Default browser** | iOS app (`com.goodcraft.browser`) includes `com.apple.developer.web-browser`. Info.plist registers `http`/`https` (plus `xbrowser`) and opens those links in a tab. Settings, menu, and home show “Make X Browser the default browser”; a dismissible prompt opens iPhone Default Apps (iOS 18.3+) or this app’s Settings. Not offered on the Mac build. Custom wallpaper uses the privacy-preserving Photos picker (no `NSPhotoLibraryUsageDescription`); screenshots only use Add-only photo access. |
 | **Search engines** | Privacy-friendly (DuckDuckGo) and General groups. One-time picker does not change an existing engine until Continue. |
 | **HTTPS First** | Prefer HTTPS navigation by default; no automatic HTTP fallback. |
 | **Site camera & microphone** | Websites can request camera/microphone (e.g. Facebook Take Photo); the system permission prompt is shown. |
@@ -85,6 +85,7 @@ Valuable for acquisition, retention, or polish. Listed in full so media, ads, We
 | --- | --- |
 | **Hide Shorts (Focus Mode)** | Hides YouTube Shorts shelves and redirects Shorts links to reduce distraction. |
 | **Play YouTube in Built-in Player** | Experimental: when a YouTube watch/Shorts video starts (or via PiP entry), resolve a direct stream URL and play it online in the built-in AV player — no file cache/download — to avoid in-page video ads. Falls back to the page player if resolve fails. |
+| **Play X Videos in Built-in Player** | Experimental: when an X/Twitter video plays (or via PiP entry), use a discovered twimg stream URL in the built-in AV player — online only, no download. Retries briefly if the stream is found after play starts; falls back to system PiP / page player. |
 | **Fewer YouTube Video Ads** | Experimental, best-effort reduction of YouTube in-player ads (pre-roll / mid-roll style payloads). May stop working when YouTube changes; remote kill-switch / script updates supported. |
 | **YouTube video ad auto-skip** | When a skippable ad UI appears, automatically taps the skip control (alongside payload filtering). Part of the YouTube Ad Shield behavior. |
 | **YouTube dark appearance** | Applies a dark look when browsing YouTube. |

@@ -44,6 +44,8 @@ final class CustomPipController: NSObject {
     private var sleepTimerWorkItem: DispatchWorkItem?
     /// Ignores page `userPlay` dismiss while handing YouTube playback to the native player.
     private var suppressPageUserPlayDismissUntil: Date?
+    /// Bumps on a real stop so a late cookie callback cannot reopen the float after the user closed it.
+    private var startGeneration = 0
 
     private override init() {
         super.init()
@@ -76,7 +78,10 @@ final class CustomPipController: NSObject {
         completion: ((Bool) -> Void)? = nil
     ) -> Bool {
         // Synchronous rejects: return false and do not invoke `completion` (callers fall back).
-        guard AppSettings.pictureInPictureEnabled else { return false }
+        // X native handoff may run with picture-in-picture setting off.
+        let allowWithoutPipSetting = AppSettings.xNativePlayerEnabled
+            && XSiteProbe.isXHost(web.webView?.url?.host?.lowercased() ?? "")
+        guard AppSettings.pictureInPictureEnabled || allowWithoutPipSetting else { return false }
         guard let candidate = web.pipStreamCandidate else { return false }
         // YouTube / googlevideo streams are not reliably playable in AVPlayer — use system PiP.
         guard Self.canUseCustomPlayer(pageURL: web.webView?.url, streamURL: candidate.url) else {
@@ -88,7 +93,10 @@ final class CustomPipController: NSObject {
             return false
         }
 
+        suppressPageUserPlayDismissUntil = Date().addingTimeInterval(4)
         stop(reason: "restart")
+        startGeneration += 1
+        let generation = startGeneration
         hostView.window?.endEditing(true)
         self.hostView = hostView
         self.webController = web
@@ -108,8 +116,8 @@ final class CustomPipController: NSObject {
         let store = web.webView?.configuration.websiteDataStore.httpCookieStore
 
         let begin: ([HTTPCookie]) -> Void = { [weak self] cookies in
-            guard let self else {
-                completion?(false) // async attempt already returned true to caller
+            guard let self, self.startGeneration == generation else {
+                completion?(false)
                 return
             }
             var allHeaders = headers
@@ -269,6 +277,12 @@ final class CustomPipController: NSObject {
         mode = .idle
         isHandoffInProgress = false
         streamURL = nil
+        if reason != "restart" {
+            startGeneration += 1
+        }
+        if reason == "userClose" {
+            webController?.suppressXNativeAutoHandoffAfterUserClose()
+        }
         if let web = webController {
             PipSession.releaseIfOwner(web)
         }

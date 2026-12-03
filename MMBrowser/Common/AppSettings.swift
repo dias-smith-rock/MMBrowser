@@ -2,11 +2,10 @@ import Foundation
 import UIKit
 
 /// Gate for “set as default browser”.
-/// Requires Apple-approved `com.apple.developer.web-browser` in entitlements + provisioning.
-/// Keep `false` until Apple grants the managed entitlement; then set `true` and restore
-/// `com.apple.developer.web-browser` in `MMBrowser.entitlements`.
+/// Apple granted `com.apple.developer.web-browser` for `com.goodcraft.browser` (iOS).
+/// The Mac bundle (`com.goodcraft.browser-mac`) does not have this entitlement.
 enum DefaultBrowserFeature {
-    static let isEnabled = false
+    static var isEnabled: Bool { !MacMVPFlags.isMacCatalyst }
 }
 
 enum AppSettings {
@@ -57,6 +56,15 @@ enum AppSettings {
         set {
             d.set(newValue, forKey: "yt.nativePlayer")
             NotificationCenter.default.post(name: .youtubeNativePlayerChanged, object: nil)
+        }
+    }
+
+    /// Play X/Twitter videos in the built-in AV player when a stream URL is discovered (online only).
+    static var xNativePlayerEnabled: Bool {
+        get { d.object(forKey: "x.nativePlayer") == nil ? true : d.bool(forKey: "x.nativePlayer") }
+        set {
+            d.set(newValue, forKey: "x.nativePlayer")
+            NotificationCenter.default.post(name: .xNativePlayerChanged, object: nil)
         }
     }
 
@@ -407,6 +415,7 @@ extension Notification.Name {
     static let shortsFocusChanged = Notification.Name("mmbrowser.shorts.changed")
     static let youtubeAdShieldChanged = Notification.Name("mmbrowser.yt.adshield.changed")
     static let youtubeNativePlayerChanged = Notification.Name("mmbrowser.yt.nativePlayer.changed")
+    static let xNativePlayerChanged = Notification.Name("mmbrowser.x.nativePlayer.changed")
     static let facebookSponsoredFilterChanged = Notification.Name("mmbrowser.fb.sponsoredFilter.changed")
     static let mediaPlaybackSettingsChanged = Notification.Name("mmbrowser.media.changed")
     static let locationPrivacyChanged = Notification.Name("mmbrowser.location.changed")
