@@ -149,6 +149,7 @@ final class TabSwitcherViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        AppAnalytics.logScreen("tab_switcher")
         refreshMediaPlayingIndicators()
         scrollPendingSpacePillIntoView(animated: false)
     }

@@ -2295,6 +2295,7 @@ final class BrowserViewController: UIViewController {
             return
         }
         if WatchLaterStore.shared.add(title: tab.title, url: url, containerID: tab.containerID) != nil {
+            AppAnalytics.logLibrarySave(library: "watch_later", action: "add", host: AppAnalytics.privacyHost(url))
             if OfflineMediaCopyrightPolicy.restrictsAudioVideo(on: url) {
                 Toast.show(
                     "Added to Watch Later. \(OfflineMediaCopyrightPolicy.watchLaterNotice)",

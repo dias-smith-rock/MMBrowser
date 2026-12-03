@@ -14,6 +14,7 @@ final class AutofillSettingsViewController: UIViewController, UITableViewDataSou
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        AppAnalytics.logScreen("autofill")
         title = "AutoFill settings"
         tableView.dataSource = self
         tableView.delegate = self
@@ -164,10 +165,22 @@ final class AutofillSettingsViewController: UIViewController, UITableViewDataSou
         return sw
     }
 
-    @objc private func toggleForms(_ sw: UISwitch) { PasswordSettings.autofillForms = sw.isOn }
-    @objc private func togglePasswords(_ sw: UISwitch) { PasswordSettings.autofillPasswords = sw.isOn }
-    @objc private func toggleAutoSave(_ sw: UISwitch) { PasswordSettings.autoSavePasswords = sw.isOn }
-    @objc private func toggleCards(_ sw: UISwitch) { PasswordSettings.autofillBankCards = sw.isOn }
+    @objc private func toggleForms(_ sw: UISwitch) {
+        PasswordSettings.autofillForms = sw.isOn
+        AppAnalytics.logSettingsToggle(setting: "autofill_forms", enabled: sw.isOn)
+    }
+    @objc private func togglePasswords(_ sw: UISwitch) {
+        PasswordSettings.autofillPasswords = sw.isOn
+        AppAnalytics.logSettingsToggle(setting: "autofill_passwords", enabled: sw.isOn)
+    }
+    @objc private func toggleAutoSave(_ sw: UISwitch) {
+        PasswordSettings.autoSavePasswords = sw.isOn
+        AppAnalytics.logSettingsToggle(setting: "autofill_autosave", enabled: sw.isOn)
+    }
+    @objc private func toggleCards(_ sw: UISwitch) {
+        PasswordSettings.autofillBankCards = sw.isOn
+        AppAnalytics.logSettingsToggle(setting: "autofill_cards", enabled: sw.isOn)
+    }
 
     private func presentMaster(mode: MasterPasswordSetupViewController.Mode) {
         let vc = MasterPasswordSetupViewController(mode: mode)

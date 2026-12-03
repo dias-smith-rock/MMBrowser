@@ -505,7 +505,9 @@ final class CustomPipController: NSObject {
         pendingStartCompletion = nil
         PipProbe.log("customPip.startResult", ["ok": ok, "reason": reason])
         if ok {
-            AppAnalytics.logPipEnter(source: "custom", host: AppAnalytics.privacyHost(streamURL))
+            let pageHost = AppAnalytics.privacyHost(webController?.webView?.url)
+            let host = pageHost == "unknown" ? AppAnalytics.privacyHost(streamURL) : pageHost
+            AppAnalytics.logPipEnter(source: "custom", host: host)
             NotificationCenter.default.post(name: .featureDiscoveryMediaStarted, object: nil)
         }
         cb?(ok)

@@ -28,6 +28,7 @@ final class AppearanceSettingsViewController: UIViewController, UITableViewDataS
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        AppAnalytics.logScreen("appearance")
         title = "Appearance".l10n
         applyChrome()
         tableView.dataSource = self
@@ -185,12 +186,14 @@ final class AppearanceSettingsViewController: UIViewController, UITableViewDataS
         switch Section(rawValue: indexPath.section)! {
         case .theme:
             let pack = packs[indexPath.row]
+            AppAnalytics.logSettingsChange(setting: "theme", value: pack.id)
             ThemeManager.shared.select(packID: pack.id)
             Toast.show("Theme: \(pack.name)", from: self)
         case .wallpaper:
             let options = HomeWallpaper.Option.allCases
             if indexPath.row < options.count {
                 let option = options[indexPath.row]
+                AppAnalytics.logSettingsChange(setting: "wallpaper", value: option.title.lowercased())
                 if option == .custom {
                     if HomeWallpaper.hasCustomImage {
                         AppSettings.homeWallpaperIndex = option.rawValue
@@ -211,6 +214,7 @@ final class AppearanceSettingsViewController: UIViewController, UITableViewDataS
             tableView.reloadData()
         case .fitMode:
             let mode = HomeWallpaper.FitMode.allCases[indexPath.row]
+            AppAnalytics.logSettingsChange(setting: "wallpaper_fit", value: mode.title.lowercased())
             AppSettings.homeWallpaperFitMode = mode.rawValue
             Toast.show("Display: \(mode.title)", from: self)
             tableView.reloadSections(IndexSet(integer: Section.fitMode.rawValue), with: .none)

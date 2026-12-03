@@ -60,6 +60,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        AppAnalytics.logScreen("settings")
         title = "Settings".l10n
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Done".l10n, style: .done, target: self, action: #selector(close))
         applyChrome()

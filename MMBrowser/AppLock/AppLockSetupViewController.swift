@@ -360,9 +360,11 @@ final class AppLockSetupViewController: UIViewController {
         switch action {
         case .unlockSession:
             SpaceLockStore.markUnlocked(containerID)
+            AppAnalytics.logLockAction(action: "space_lock_unlock")
             finish(success: true)
         case .removeLock:
             SpaceLockStore.removeLock(for: containerID)
+            AppAnalytics.logLockAction(action: "space_lock_remove")
             finish(success: true, toast: "Space unlocked")
         }
     }

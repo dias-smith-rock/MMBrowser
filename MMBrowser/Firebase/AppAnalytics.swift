@@ -58,6 +58,8 @@ enum AppAnalytics {
         static let featureUse = "feature_use"
         /// App Lock / Space Lock setup or unlock outcomes.
         static let lockAction = "lock_action"
+        /// Watch Later and Reading List saves, including offline video results.
+        static let librarySave = "library_save"
     }
 
     // MARK: - Parameter keys
@@ -217,8 +219,18 @@ enum AppAnalytics {
         log(Event.featureUse, parameters: params)
     }
 
+    /// - Parameter library: `watch_later` | `reading_list`.
+    /// - Parameter action: `add` | `already` | `pip_save` | `video_ready` | `video_failed`.
+    static func logLibrarySave(library: String, action: String, host: String?) {
+        log(Event.librarySave, parameters: [
+            Param.kind: sanitize(library, limit: 24),
+            Param.action: sanitize(action, limit: 24),
+            Param.host: sanitize(host ?? "unknown")
+        ])
+    }
+
     /// - Parameter action: `app_lock_enable` | `app_lock_disable` | `app_lock_unlock` |
-    ///   `space_lock_setup` | `space_lock_unlock` | `second_lock_unlock`.
+    ///   `space_lock_setup` | `space_lock_unlock` | `space_lock_remove` | `second_lock_unlock`.
     static func logLockAction(action: String, success: Bool = true) {
         log(Event.lockAction, parameters: [
             Param.action: sanitize(action, limit: 32),

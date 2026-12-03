@@ -27,6 +27,7 @@ final class WatchLaterViewController: UIViewController, UICollectionViewDataSour
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        AppAnalytics.logScreen("watch_later")
         view.backgroundColor = BrowserTheme.background
         overrideUserInterfaceStyle = BrowserTheme.preferredUserInterfaceStyle
 
@@ -304,6 +305,7 @@ final class WatchLaterViewController: UIViewController, UICollectionViewDataSour
                     Toast.show("Couldn’t save. Use a unique URL.", from: self)
                 }
             } else if let _ = WatchLaterStore.shared.add(title: title, url: url, containerID: self.containerID) {
+                AppAnalytics.logLibrarySave(library: "watch_later", action: "add", host: AppAnalytics.privacyHost(url))
                 if OfflineMediaCopyrightPolicy.restrictsAudioVideo(on: url) {
                     Toast.show(
                         "Added to Watch Later. \(OfflineMediaCopyrightPolicy.watchLaterNotice)",

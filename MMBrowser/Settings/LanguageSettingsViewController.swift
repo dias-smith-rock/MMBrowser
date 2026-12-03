@@ -8,6 +8,7 @@ final class LanguageSettingsViewController: UIViewController, UITableViewDataSou
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        AppAnalytics.logScreen("language")
         title = "Language".l10n
         applyChrome()
         tableView.dataSource = self
@@ -67,6 +68,7 @@ final class LanguageSettingsViewController: UIViewController, UITableViewDataSou
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         let language = languages[indexPath.row]
+        AppAnalytics.logSettingsChange(setting: "app_language", value: language.rawValue)
         LanguageManager.setLanguage(language)
     }
 }

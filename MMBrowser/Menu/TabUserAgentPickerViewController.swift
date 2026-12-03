@@ -21,6 +21,7 @@ final class TabUserAgentPickerViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        AppAnalytics.logScreen("user_agent")
         title = "How this tab looks"
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .cancel,
@@ -71,6 +72,7 @@ final class TabUserAgentPickerViewController: UITableViewController {
             presentCustomEditor()
             return
         }
+        AppAnalytics.logSettingsChange(setting: "user_agent", value: mode.rawValue)
         settings.userAgentMode = mode
         settings.customUserAgent = nil
         settings.customProfile = nil
@@ -97,6 +99,7 @@ final class TabUserAgentPickerViewController: UITableViewController {
 
 extension TabUserAgentPickerViewController: CustomUserAgentEditorDelegate {
     func customUserAgentEditor(_ editor: CustomUserAgentEditorViewController, didSave profile: CustomUserAgentProfile) {
+        AppAnalytics.logSettingsChange(setting: "user_agent", value: UserAgentMode.custom.rawValue)
         settings = TabUserAgentSettings(
             userAgentMode: .custom,
             customUserAgent: profile.userAgentString,

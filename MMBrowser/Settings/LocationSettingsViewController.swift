@@ -10,6 +10,7 @@ final class LocationSettingsViewController: UIViewController, UITableViewDataSou
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        AppAnalytics.logScreen("location")
         title = "Location".l10n
         BrowserTheme.applyScreenChrome(to: self, tableView: tableView)
         tableView.dataSource = self
@@ -117,6 +118,7 @@ final class LocationSettingsViewController: UIViewController, UITableViewDataSou
         switch Section(rawValue: indexPath.section)! {
         case .mode:
             let mode = LocationPrivacyMode.allCases[indexPath.row]
+            AppAnalytics.logSettingsChange(setting: "location_mode", value: mode.rawValue)
             if mode == .ask {
                 selectCurrentLocation()
             } else {
@@ -156,6 +158,7 @@ final class LocationSettingsViewController: UIViewController, UITableViewDataSou
     }
 
     private func applyPreset(_ preset: SpoofLocationPreset) {
+        AppAnalytics.logSettingsChange(setting: "location_preset", value: preset.id)
         AppSettings.spoofPresetID = preset.id
         AppSettings.spoofLatitude = preset.latitude
         AppSettings.spoofLongitude = preset.longitude
@@ -170,6 +173,7 @@ final class LocationSettingsViewController: UIViewController, UITableViewDataSou
         )
         picker.onPick = { [weak self] coordinate in
             guard let self = self else { return }
+            AppAnalytics.logSettingsChange(setting: "location_preset", value: "custom")
             AppSettings.spoofPresetID = "custom"
             AppSettings.spoofLatitude = coordinate.latitude
             AppSettings.spoofLongitude = coordinate.longitude

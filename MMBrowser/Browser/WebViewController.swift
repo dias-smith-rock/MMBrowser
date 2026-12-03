@@ -1339,10 +1339,12 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 guard let self else { return }
                 let data = try? result.get()
                 ReadingListStore.shared.add(title: title, url: url, pdfData: data, containerID: containerID)
+                AppAnalytics.logLibrarySave(library: "reading_list", action: "add", host: AppAnalytics.privacyHost(url))
                 Toast.show("Saved to Reading List", from: self)
             }
         } else {
             ReadingListStore.shared.add(title: title, url: url, pdfData: nil, containerID: containerID)
+            AppAnalytics.logLibrarySave(library: "reading_list", action: "add", host: AppAnalytics.privacyHost(url))
             Toast.show("Saved to Reading List", from: self)
         }
     }
@@ -1928,6 +1930,9 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
 
     private func persistPipPrefer(_ prefer: Bool) {
         prefersPictureInPicture = prefer
+        if AppSettings.stickyPictureInPicture != prefer {
+            AppAnalytics.logSettingsToggle(setting: "sticky_pip", enabled: prefer)
+        }
         if prefer {
             PipSession.claim(self)
             AppSettings.stickyPictureInPicture = true
@@ -2266,6 +2271,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         {
             let overrideId = viewportLocked ? viewport.youtubeID : nil
             if viewportLocked, overrideId == nil {
+                logBuiltInPlayback(player: "youtube", success: false, reason: "no_video_id")
                 system()
                 return
             }
@@ -2274,6 +2280,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     completion?(used)
                     return
                 }
+                self.logBuiltInPlayback(player: "youtube", success: used, reason: used ? "started" : "system_fallback")
                 if used {
                     self.saveBuiltInPlayerVideoToWatchLater()
                     completion?(true)
@@ -2287,6 +2294,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
            !XSiteProbe.isStatusPermalink(webView?.url),
            !viewportLocked
         {
+            logBuiltInPlayback(player: "x", success: false, reason: "multi_video")
             Toast.show("This page has more than one video. Open the video, then tap again.", from: self)
             return
         }
@@ -2309,6 +2317,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     completion?(used)
                     return
                 }
+                self.logBuiltInPlayback(player: "x", success: used, reason: used ? "started" : "system_fallback")
                 if used {
                     self.saveBuiltInPlayerVideoToWatchLater()
                     completion?(true)
@@ -2322,6 +2331,9 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         // file that belongs to the reel on screen; anything else stays on system PiP.
         if Self.isMetaSocialHost(webView?.url) {
             guard viewportLocked, Self.isFacebookHost(webView?.url) else {
+                if Self.isFacebookHost(webView?.url) {
+                    logBuiltInPlayback(player: "facebook", success: false, reason: "not_reel")
+                }
                 system()
                 return
             }
@@ -2330,6 +2342,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     completion?(used)
                     return
                 }
+                self.logBuiltInPlayback(player: "facebook", success: used, reason: used ? "started" : "not_combined")
                 if used {
                     self.saveBuiltInPlayerVideoToWatchLater()
                     completion?(true)
@@ -2350,6 +2363,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     completion?(usedCustom)
                     return
                 }
+                self.logBuiltInPlayback(player: "page", success: usedCustom, reason: usedCustom ? "started" : "system_fallback")
                 if usedCustom {
                     self.saveBuiltInPlayerVideoToWatchLater()
                     completion?(true)
@@ -2358,8 +2372,19 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 system()
             }
             if started { return }
+            logBuiltInPlayback(player: "page", success: false, reason: "not_started")
         }
         system()
+    }
+
+    /// Built-in player outcome. System PiP logs its own `pip_enter` / `pip_result` when used as the fallback.
+    private func logBuiltInPlayback(player: String, success: Bool, reason: String) {
+        AppAnalytics.logPipResult(
+            source: "builtin_\(player)",
+            success: success,
+            host: AppAnalytics.privacyHost(webView?.url),
+            reason: reason
+        )
     }
 
     private struct ViewportPipTarget {
@@ -4605,6 +4630,7 @@ extension WebViewController: WKUIDelegate {
         let title = url.host ?? "Saved"
         let containerID = browsingContainerID ?? ContainerScope.resolveContainerID(nil)
         if WatchLaterStore.shared.add(title: title, url: url, containerID: containerID) != nil {
+            AppAnalytics.logLibrarySave(library: "watch_later", action: "add", host: AppAnalytics.privacyHost(url))
             if OfflineMediaCopyrightPolicy.restrictsAudioVideo(on: url) {
                 Toast.show(
                     "Added to Watch Later. \(OfflineMediaCopyrightPolicy.watchLaterNotice)",
@@ -4645,6 +4671,7 @@ extension WebViewController: WKUIDelegate {
         }
 
         WatchLaterStore.shared.markCaching(id: item.id, hasVideo: true)
+        AppAnalytics.logLibrarySave(library: "watch_later", action: "pip_save", host: AppAnalytics.privacyHost(pageURL))
         Toast.show("Saving to Watch Later", from: self)
         let itemID = item.id
         captureSnapshot { image in
@@ -5241,6 +5268,19 @@ function apply(root) {
 return apply(document);
 """#
 
+    private func recordWatchLaterVideo(saved: Bool, itemID: UUID, fileName: String? = nil) {
+        if saved, let fileName {
+            WatchLaterStore.shared.markVideoSaved(id: itemID, fileName: fileName)
+        } else {
+            WatchLaterStore.shared.markCacheFailed(id: itemID)
+        }
+        AppAnalytics.logLibrarySave(
+            library: "watch_later",
+            action: saved ? "video_ready" : "video_failed",
+            host: AppAnalytics.privacyHost(webView?.url)
+        )
+    }
+
     private func downloadWatchLaterStream(
         _ url: URL,
         headers: [String: String],
@@ -5258,12 +5298,13 @@ return apply(document);
             requestHeaders["Accept"] = "*/*"
         }
         requestHeaders.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
-        URLSession.shared.downloadTask(with: request) { temp, response, error in
+        URLSession.shared.downloadTask(with: request) { [weak self] temp, response, error in
             let http = response as? HTTPURLResponse
             let ok = error == nil && http.map { (200..<300).contains($0.statusCode) } == true
             DispatchQueue.main.async {
+                guard let self else { return }
                 guard ok, let temp else {
-                    WatchLaterStore.shared.markCacheFailed(id: itemID)
+                    self.recordWatchLaterVideo(saved: false, itemID: itemID)
                     return
                 }
                 try? FileManager.default.removeItem(at: dest)
@@ -5272,12 +5313,12 @@ return apply(document);
                     let size = ((try? FileManager.default.attributesOfItem(atPath: dest.path))?[.size] as? NSNumber)?.int64Value ?? 0
                     if size < 64_768 || !Self.fileLooksLikePlayableVideo(dest) {
                         try? FileManager.default.removeItem(at: dest)
-                        WatchLaterStore.shared.markCacheFailed(id: itemID)
+                        self.recordWatchLaterVideo(saved: false, itemID: itemID)
                         return
                     }
-                    WatchLaterStore.shared.markVideoSaved(id: itemID, fileName: fileName)
+                    self.recordWatchLaterVideo(saved: true, itemID: itemID, fileName: fileName)
                 } catch {
-                    WatchLaterStore.shared.markCacheFailed(id: itemID)
+                    self.recordWatchLaterVideo(saved: false, itemID: itemID)
                 }
             }
         }.resume()
@@ -5301,7 +5342,8 @@ return apply(document);
                     headers[key] = value
                 }
             }
-            let packageHLS: (URL) -> Void = { masterURL in
+            let packageHLS: (URL) -> Void = { [weak self] masterURL in
+                guard let self else { return }
                 DispatchQueue.global(qos: .utility).async {
                     do {
                         _ = try MediaHLSOfflinePackager.package(
@@ -5312,11 +5354,11 @@ return apply(document);
                             isCancelled: { false }
                         )
                         DispatchQueue.main.async {
-                            WatchLaterStore.shared.markVideoSaved(id: itemID, fileName: fileName)
+                            self.recordWatchLaterVideo(saved: true, itemID: itemID, fileName: fileName)
                         }
                     } catch {
                         DispatchQueue.main.async {
-                            WatchLaterStore.shared.markCacheFailed(id: itemID)
+                            self.recordWatchLaterVideo(saved: false, itemID: itemID)
                         }
                     }
                 }
@@ -5337,7 +5379,7 @@ return apply(document);
                         if let hls = self.pageMediaProbe.bestHLSCandidate {
                             packageHLS(hls.url)
                         } else {
-                            WatchLaterStore.shared.markCacheFailed(id: itemID)
+                            self.recordWatchLaterVideo(saved: false, itemID: itemID)
                         }
                         return
                     }
@@ -5351,13 +5393,13 @@ return apply(document);
                             if let hls = self.pageMediaProbe.bestHLSCandidate {
                                 packageHLS(hls.url)
                             } else {
-                                WatchLaterStore.shared.markCacheFailed(id: itemID)
+                                self.recordWatchLaterVideo(saved: false, itemID: itemID)
                             }
                             return
                         }
-                        WatchLaterStore.shared.markVideoSaved(id: itemID, fileName: fileName)
+                        self.recordWatchLaterVideo(saved: true, itemID: itemID, fileName: fileName)
                     } catch {
-                        WatchLaterStore.shared.markCacheFailed(id: itemID)
+                        self.recordWatchLaterVideo(saved: false, itemID: itemID)
                     }
                 }
             }.resume()
@@ -5406,6 +5448,7 @@ return apply(document);
         let title = url.host ?? "Saved"
         let containerID = browsingContainerID ?? ContainerScope.resolveContainerID(nil)
         ReadingListStore.shared.add(title: title, url: url, pdfData: nil, containerID: containerID)
+        AppAnalytics.logLibrarySave(library: "reading_list", action: "add", host: AppAnalytics.privacyHost(url))
         Toast.show("Saved to Reading List", from: self)
     }
 }

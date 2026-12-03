@@ -11,6 +11,7 @@ final class PlaybackFocusSettingsViewController: UIViewController, UITableViewDa
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        AppAnalytics.logScreen("playback")
         title = "Playback & Focus".l10n
         applyChrome()
         tableView.dataSource = self

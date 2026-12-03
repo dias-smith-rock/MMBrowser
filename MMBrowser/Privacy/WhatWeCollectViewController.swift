@@ -8,6 +8,7 @@ import FirebaseCrashlytics
 final class WhatWeCollectViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
+        AppAnalytics.logScreen("diagnostics")
         title = "What we collect".l10n
         BrowserTheme.applyScreenChrome(to: self)
 
@@ -88,7 +89,13 @@ final class WhatWeCollectViewController: UIViewController {
     }
 
     @objc private func diagnosticsChanged(_ toggle: UISwitch) {
-        AppSettings.shareDiagnostics = toggle.isOn
+        if toggle.isOn {
+            AppSettings.shareDiagnostics = true
+            AppAnalytics.logSettingsToggle(setting: "share_diagnostics", enabled: true)
+        } else {
+            AppAnalytics.logSettingsToggle(setting: "share_diagnostics", enabled: false)
+            AppSettings.shareDiagnostics = false
+        }
         guard FirebaseBootstrap.isConfigured else { return }
         Analytics.setAnalyticsCollectionEnabled(toggle.isOn)
         Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(toggle.isOn)

@@ -23,6 +23,7 @@ final class BookmarksViewController: UIViewController, UITableViewDataSource, UI
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        AppAnalytics.logScreen("bookmarks")
         title = "Bookmarks"
         view.backgroundColor = BrowserTheme.background
         overrideUserInterfaceStyle = BrowserTheme.preferredUserInterfaceStyle

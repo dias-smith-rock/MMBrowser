@@ -14,6 +14,7 @@ final class PrivacySettingsViewController: UIViewController, UITableViewDataSour
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        AppAnalytics.logScreen("privacy")
         title = "Privacy & Security".l10n
         applyChrome()
         tableView.dataSource = self
