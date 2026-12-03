@@ -117,9 +117,7 @@ final class CustomPipController: NSObject {
         hostView.window?.endEditing(true)
         self.hostView = hostView
         self.webController = web
-        self.nowPlayingTitle = web.webView?.title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? candidate.url.host
-            ?? "Video"
+        self.nowPlayingTitle = Self.playbackTitle(preferred: web.webView?.title, pageURL: web.webView?.url)
         self.streamURL = candidate.url
         self.streamHeaders = [:]
         self.didUserCloseSystemPip = false
@@ -190,9 +188,10 @@ final class CustomPipController: NSObject {
         self.hostView = hostView
         self.webController = web
         let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.nowPlayingTitle = (trimmed?.isEmpty == false ? trimmed : nil)
-            ?? web.webView?.title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? "YouTube"
+        self.nowPlayingTitle = Self.playbackTitle(
+            preferred: (trimmed?.isEmpty == false ? trimmed : nil) ?? web.webView?.title,
+            pageURL: web.webView?.url
+        )
         self.streamURL = url
         self.streamHeaders = headers
         self.didUserCloseSystemPip = false
@@ -389,6 +388,7 @@ final class CustomPipController: NSObject {
             : ["AVURLAssetHTTPHeaderFieldsKey": headers]
         let asset = AVURLAsset(url: url, options: options)
         let item = AVPlayerItem(asset: asset)
+        applyTitleMetadata(to: item)
         let player = AVPlayer(playerItem: item)
         player.actionAtItemEnd = .pause
         self.player = player
@@ -957,6 +957,9 @@ final class CustomPipController: NSObject {
         }
         isHandoffInProgress = true
         let seconds = currentSeconds()
+        if let item = player?.currentItem {
+            applyTitleMetadata(to: item)
+        }
         PipProbe.log("customPip.handoff.toSystem", ["t": String(format: "%.2f", seconds)])
         floatingView?.undockIfNeeded()
         floatingView?.isHidden = true
@@ -1071,7 +1074,55 @@ final class CustomPipController: NSObject {
         }
     }
 
+    /// Title shown in Control Center, the lock screen, and system PiP. Never the stream URL.
+    private func applyTitleMetadata(to item: AVPlayerItem) {
+        refreshPlaybackTitle()
+        let metadata = AVMutableMetadataItem()
+        metadata.identifier = .commonIdentifierTitle
+        metadata.value = nowPlayingTitle as NSString
+        metadata.extendedLanguageTag = "und"
+        item.externalMetadata = [metadata]
+    }
+
+    /// Prefer the page title. Keep a title already chosen when the page title is missing or is a URL.
+    private func refreshPlaybackTitle() {
+        let page = webController?.webView?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !page.isEmpty, !Self.looksLikeMediaAddress(page) {
+            nowPlayingTitle = page
+            return
+        }
+        if nowPlayingTitle.isEmpty || Self.looksLikeMediaAddress(nowPlayingTitle) {
+            nowPlayingTitle = Self.siteName(for: webController?.webView?.url) ?? "Video"
+        }
+    }
+
+    private static func playbackTitle(preferred: String?, pageURL: URL?) -> String {
+        let trimmed = preferred?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty, !looksLikeMediaAddress(trimmed) { return trimmed }
+        return siteName(for: pageURL) ?? "Video"
+    }
+
+    private static func looksLikeMediaAddress(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        if lower.contains("://") { return true }
+        if lower.hasSuffix(".mp4") || lower.hasSuffix(".m3u8") || lower.hasSuffix(".webm") || lower.hasSuffix(".mov") {
+            return true
+        }
+        if text.contains(" ") { return false }
+        if lower.contains("fbcdn") || lower.contains("twimg") || lower.contains("googlevideo") { return true }
+        return false
+    }
+
+    private static func siteName(for url: URL?) -> String? {
+        let host = url?.host?.lowercased() ?? ""
+        if host.contains("youtube") || host == "youtu.be" { return "YouTube" }
+        if host == "x.com" || host.hasSuffix(".x.com") || host.contains("twitter.com") { return "X" }
+        if host.contains("facebook") || host == "fb.watch" || host.hasSuffix(".fb.com") { return "Facebook" }
+        return nil
+    }
+
     private func updateNowPlaying(isPlaying: Bool) {
+        refreshPlaybackTitle()
         let rate = isPlaying ? Double(playbackRate) : 0
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: nowPlayingTitle,
@@ -1080,8 +1131,8 @@ final class CustomPipController: NSObject {
             MPNowPlayingInfoPropertyMediaType: NSNumber(value: MPNowPlayingInfoMediaType.video.rawValue),
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentSeconds()
         ]
-        if let host = streamURL?.host, !host.isEmpty {
-            info[MPMediaItemPropertyArtist] = host
+        if let site = Self.siteName(for: webController?.webView?.url), site != nowPlayingTitle {
+            info[MPMediaItemPropertyArtist] = site
         }
         if let item = player?.currentItem {
             let duration = item.duration
