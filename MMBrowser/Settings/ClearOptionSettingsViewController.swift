@@ -48,12 +48,11 @@ final class ClearOptionSettingsViewController: UIViewController, UITableViewData
     }
 
     private enum SessionRow: Int, CaseIterable {
-        case closeAllTabsOnExit, showTabsPreviewImages, activeBackgroundTabs
+        case closeAllTabsOnExit, activeBackgroundTabs
 
         var title: String {
             switch self {
             case .closeAllTabsOnExit: return "Close All Tabs on Exit"
-            case .showTabsPreviewImages: return "Show Tabs Preview Images"
             case .activeBackgroundTabs: return "Active Background Tabs".l10n
             }
         }
@@ -61,7 +60,6 @@ final class ClearOptionSettingsViewController: UIViewController, UITableViewData
         var detail: String {
             switch self {
             case .closeAllTabsOnExit: return "Leave one fresh New Tab when you leave the app"
-            case .showTabsPreviewImages: return "Thumbnails on the tab switcher"
             case .activeBackgroundTabs:
                 let n = AppSettings.activeBackgroundTabLimit
                 return "Keep \(n) most recently used tabs loaded"
@@ -71,7 +69,6 @@ final class ClearOptionSettingsViewController: UIViewController, UITableViewData
         var isOn: Bool {
             switch self {
             case .closeAllTabsOnExit: return AppSettings.closeAllTabsOnExit
-            case .showTabsPreviewImages: return AppSettings.showTabsPreviewImages
             case .activeBackgroundTabs: return false
             }
         }
@@ -79,7 +76,6 @@ final class ClearOptionSettingsViewController: UIViewController, UITableViewData
         func setOn(_ value: Bool) {
             switch self {
             case .closeAllTabsOnExit: AppSettings.closeAllTabsOnExit = value
-            case .showTabsPreviewImages: AppSettings.showTabsPreviewImages = value
             case .activeBackgroundTabs: break
             }
         }
@@ -235,9 +231,6 @@ final class ClearOptionSettingsViewController: UIViewController, UITableViewData
     @objc private func sessionChanged(_ sw: UISwitch) {
         guard let row = SessionRow(rawValue: sw.tag - 200), row.usesSwitch else { return }
         row.setOn(sw.isOn)
-        if row == .showTabsPreviewImages, !sw.isOn {
-            Toast.show("Tab previews off".l10n, from: self)
-        }
     }
 
     private func presentActiveBackgroundTabPicker(from sourceView: UIView?) {

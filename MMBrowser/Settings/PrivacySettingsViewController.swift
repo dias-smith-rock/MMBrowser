@@ -53,7 +53,7 @@ final class PrivacySettingsViewController: UIViewController, UITableViewDataSour
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section)! {
         case .protections: return 7
-        case .data: return 4
+        case .data: return 5
         case .access: return DefaultBrowserFeature.isEnabled ? 3 : 2
         case .learn: return 2
         }
@@ -148,6 +148,11 @@ final class PrivacySettingsViewController: UIViewController, UITableViewDataSour
                 sw.isEnabled = AppSettings.noImagesEnabled
                 cell.accessoryView = sw
             case 2:
+                cell.textLabel?.text = "Show Tabs Preview Images".l10n
+                cell.detailTextLabel?.text = "Thumbnails on the tab switcher".l10n
+                cell.selectionStyle = .none
+                cell.accessoryView = makeSwitch(on: AppSettings.showTabsPreviewImages, action: #selector(tabPreviewsChanged(_:)))
+            case 3:
                 cell.textLabel?.text = "Clear Option".l10n
                 cell.detailTextLabel?.text = AppSettings.clearOptionSummary
                 cell.accessoryType = .disclosureIndicator
@@ -201,9 +206,9 @@ final class PrivacySettingsViewController: UIViewController, UITableViewDataSour
                 presentFilterUpdateAlert()
             }
         case .data:
-            if indexPath.row == 2 {
+            if indexPath.row == 3 {
                 navigationController?.pushViewController(ClearOptionSettingsViewController(), animated: true)
-            } else if indexPath.row == 3 {
+            } else if indexPath.row == 4 {
                 presentEraseBrowsingData()
             }
         case .access:
@@ -332,6 +337,12 @@ final class PrivacySettingsViewController: UIViewController, UITableViewDataSour
         AppSettings.aggressiveNoImagesEnabled = sw.isOn
         AppAnalytics.logSettingsToggle(setting: "aggressive_no_images", enabled: sw.isOn)
         Toast.show(sw.isOn ? "Aggressive image block on" : "Aggressive image block off", from: self)
+    }
+
+    @objc private func tabPreviewsChanged(_ sw: UISwitch) {
+        AppSettings.showTabsPreviewImages = sw.isOn
+        AppAnalytics.logSettingsToggle(setting: "tab_previews", enabled: sw.isOn)
+        Toast.show(sw.isOn ? "Tab previews on".l10n : "Tab previews off".l10n, from: self)
     }
 
     @objc private func httpsChanged(_ sw: UISwitch) {

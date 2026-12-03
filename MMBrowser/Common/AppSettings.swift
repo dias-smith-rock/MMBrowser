@@ -258,6 +258,7 @@ enum AppSettings {
     static func recordFirstLaunchIfNeeded() {
         _ = firstLaunchDate
         migrateFeatureHighlightsForPreexistingUsersIfNeeded()
+        migrateTabPreviewsDefaultOnIfNeeded()
     }
 
     /// Upgrades that already finished first-run before Highlights shipped should never see the sheet.
@@ -270,6 +271,18 @@ enum AppSettings {
         d.set(true, forKey: "onboarding.featureHighlights.v1")
         d.set(true, forKey: "tip.adsDiscovery.done")
         d.set(true, forKey: "tip.backgroundAudio.done")
+    }
+
+    /// Tab previews are on unless the user turns them off. Clear a stored off value once
+    /// so installs that already saved `false` pick up that default.
+    private static func migrateTabPreviewsDefaultOnIfNeeded() {
+        let migratedKey = "clear.showTabPreviews.defaultOn.v1"
+        guard d.object(forKey: migratedKey) == nil else { return }
+        d.set(true, forKey: migratedKey)
+        let key = "clear.showTabPreviews"
+        if d.object(forKey: key) != nil, d.bool(forKey: key) == false {
+            d.removeObject(forKey: key)
+        }
     }
 
     /// NTP account hero subtitle — shown for the first 7 days after install.

@@ -166,7 +166,7 @@ Native player used for supported streams (alongside system PiP where applicable)
 | **Aggressive image block** | Also scrub images inside iframes (heavier). |
 | **Clear Option** | Auto-clear when leaving the app. Cache, cookies, history, local storage, and Close All Tabs on Exit are **off by default** so multi-account Spaces stay signed in; each can be turned on. |
 | **Close All Tabs on Exit** | On by default. Leaving the app resets to one fresh New Tab. |
-| **Tab preview images** | Optional thumbnails in the tab switcher. |
+| **Tab preview images** | Thumbnails in the tab switcher, on by default. Toggle in Privacy & Security → Data, under Aggressive Image Block. |
 | **Active Background Tabs limit** | Cap how many recently used tabs keep a live WebView in memory (LRU unload of the rest). |
 | **Clear browsing data** | Manual clear flows for stored browsing data. |
 | **Privacy Explained** | In-app privacy positioning and isolation explanation. |
