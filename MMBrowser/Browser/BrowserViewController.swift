@@ -3594,9 +3594,17 @@ extension BrowserViewController: MenuViewControllerDelegate {
                 }
                 return
             }
-            // X/Twitter: use discovered twimg stream in the built-in player when available.
+            // X/Twitter home and other feeds have more than one video — ask for a single post first.
+            if let page = web.webView?.url,
+               XSiteProbe.isXPage(page),
+               !XSiteProbe.isStatusPermalink(page)
+            {
+                Toast.show("This page has more than one video. Open the video, then tap again.", from: self)
+                return
+            }
+            // A single X/Twitter post: use the discovered twimg stream in the built-in player when available.
             if AppSettings.xNativePlayerEnabled,
-               XSiteProbe.isXHost(web.webView?.url?.host?.lowercased() ?? "")
+               XSiteProbe.isStatusPermalink(web.webView?.url)
             {
                 web.attemptXNativePlayback(reason: "menu.pip", force: true) { [weak self] used in
                     guard let self, !used else { return }

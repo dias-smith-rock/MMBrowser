@@ -42,7 +42,8 @@ enum YouTubeStreamResolver {
                 if let muxed = formats.filter(\.isMuxed).max(by: { $0.height < $1.height }) {
                     return muxed.url
                 }
-                return hlsManifestURL
+                // Split HLS is not a single audio+video file. The floating player must not use it.
+                return nil
             }
             return formats.first(where: { $0.hasAudio && !$0.hasVideo })?.url
         }

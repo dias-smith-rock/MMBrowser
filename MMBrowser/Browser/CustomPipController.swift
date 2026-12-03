@@ -34,6 +34,8 @@ final class CustomPipController: NSObject {
     private var suppressForegroundRestore = false
     private var nowPlayingTitle = "Video"
     private var streamURL: URL?
+    /// Local master playlist with X's audio-only rendition removed.
+    private var rewrittenPlaylistURL: URL?
     private var didUserCloseSystemPip = false
     private weak var fullscreenController: CustomPipFullscreenViewController?
     /// Completes with `true` only after the item is ready; `false` triggers legacy WK PiP.
@@ -83,6 +85,13 @@ final class CustomPipController: NSObject {
             && XSiteProbe.isXHost(web.webView?.url?.host?.lowercased() ?? "")
         guard AppSettings.pictureInPictureEnabled || allowWithoutPipSetting else { return false }
         guard let candidate = web.pipStreamCandidate else { return false }
+        guard PageMediaProbe.isMuxedContainerURL(candidate.url) else {
+            PipProbe.log("customPip.skip", [
+                "why": "notMuxed",
+                "stream": candidate.url.absoluteString
+            ])
+            return false
+        }
         // YouTube / googlevideo streams are not reliably playable in AVPlayer — use system PiP.
         guard Self.canUseCustomPlayer(pageURL: web.webView?.url, streamURL: candidate.url) else {
             PipProbe.log("customPip.skip", [
@@ -128,7 +137,6 @@ final class CustomPipController: NSObject {
             }
             self.startPlayer(url: candidate.url, headers: allHeaders, hostView: hostView)
             PipSession.claim(web)
-            self.scheduleReadyTimeout()
         }
 
         if let store {
@@ -161,6 +169,10 @@ final class CustomPipController: NSObject {
             completion?(false)
             return false
         }
+        guard PageMediaProbe.isMuxedContainerURL(url) else {
+            PipProbe.log("customPip.skip", ["why": "notMuxed", "stream": url.absoluteString])
+            return false
+        }
 
         suppressPageUserPlayDismissUntil = Date().addingTimeInterval(4)
         stop(reason: "restart")
@@ -181,7 +193,6 @@ final class CustomPipController: NSObject {
 
         startPlayer(url: url, headers: headers, hostView: hostView)
         PipSession.claim(web)
-        scheduleReadyTimeout()
         PipProbe.log("customPip.resolved.start", [
             "host": url.host ?? "?",
             "page": web.webView?.url?.host ?? "?"
@@ -201,6 +212,12 @@ final class CustomPipController: NSObject {
     }
 
     var isActive: Bool { mode != .idle }
+
+    /// True when the float is already playing this twimg (or other) media id.
+    func streamMatches(mediaID: String) -> Bool {
+        guard mode != .idle, let streamURL, !mediaID.isEmpty else { return false }
+        return PageMediaProbe.url(streamURL, matchesMediaID: mediaID)
+    }
 
     /// Fold / Split View resized the host — keep the float / dock tab inside the new bounds.
     func relayoutForHostBoundsChange() {
@@ -272,6 +289,10 @@ final class CustomPipController: NSObject {
         }
         player?.pause()
         player = nil
+        if let file = rewrittenPlaylistURL {
+            rewrittenPlaylistURL = nil
+            try? FileManager.default.removeItem(at: file)
+        }
         floatingView?.removeFromSuperview()
         floatingView = nil
         mode = .idle
@@ -293,6 +314,37 @@ final class CustomPipController: NSObject {
     // MARK: - Player
 
     private func startPlayer(url: URL, headers: [String: String], hostView: UIView) {
+        guard XHLSPlayablePlaylist.shouldRewrite(url) else {
+            startPlayerNow(url: url, headers: headers, hostView: hostView)
+            return
+        }
+        let generation = startGeneration
+        let expectedStream = url
+        Task { [weak self] in
+            let rewritten = await XHLSPlayablePlaylist.rewrittenFile(for: url, headers: headers)
+            await MainActor.run {
+                guard let self else { return }
+                guard self.startGeneration == generation, self.streamURL == expectedStream else {
+                    if let rewritten {
+                        try? FileManager.default.removeItem(at: rewritten)
+                    }
+                    return
+                }
+                self.rewrittenPlaylistURL = rewritten
+                var playHeaders = headers
+                if playHeaders["User-Agent"] == nil {
+                    playHeaders["User-Agent"] = XHLSPlayablePlaylist.userAgent
+                }
+                self.startPlayerNow(
+                    url: rewritten ?? url,
+                    headers: playHeaders,
+                    hostView: hostView
+                )
+            }
+        }
+    }
+
+    private func startPlayerNow(url: URL, headers: [String: String], hostView: UIView) {
         let options: [String: Any] = headers.isEmpty
             ? [:]
             : ["AVURLAssetHTTPHeaderFieldsKey": headers]
@@ -347,9 +399,11 @@ final class CustomPipController: NSObject {
         updateNowPlaying(isPlaying: true)
         remoteCommandsEnabled(true)
         PipProbe.log("customPip.start", [
-            "host": url.host ?? "?",
-            "hls": url.pathExtension.lowercased() == "m3u8"
+            "host": streamURL?.host ?? url.host ?? "?",
+            "hls": (streamURL ?? url).absoluteString.lowercased().contains(".m3u8"),
+            "rewritten": rewrittenPlaylistURL != nil
         ])
+        scheduleReadyTimeout()
     }
 
     private func observeItemStatus(_ item: AVPlayerItem) {
@@ -1020,6 +1074,146 @@ private extension String {
     var nilIfEmpty: String? {
         let t = trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
+    }
+}
+
+/// X master playlists list an audio-only rendition first. AVPlayer stays on it,
+/// so the clock moves and the picture stays black. Drop that rendition and keep
+/// the audio group attached to the video variants.
+private enum XHLSPlayablePlaylist {
+    static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+
+    static func shouldRewrite(_ url: URL) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        guard host.contains("twimg.com") else { return false }
+        let full = url.absoluteString.lowercased()
+        return url.path.lowercased().hasSuffix(".m3u8") || full.contains(".m3u8")
+    }
+
+    static func rewrittenFile(for url: URL, headers: [String: String]) async -> URL? {
+        let sibling = masterSibling(of: url)
+        if let sibling, let file = await fetchAndRewrite(sibling, headers: headers) {
+            return file
+        }
+        return await fetchAndRewrite(url, headers: headers)
+    }
+
+    /// `/pl/mp4a/<bitrate>/file.m3u8` → `/pl/file.m3u8`.
+    private static func masterSibling(of url: URL) -> URL? {
+        let parts = url.path.split(separator: "/").map(String.init)
+        guard let idx = parts.firstIndex(where: { $0.lowercased() == "mp4a" }),
+              idx + 1 < parts.count - 1 else { return nil }
+        var kept = parts
+        kept.removeSubrange(idx...idx + 1)
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        components.path = "/" + kept.joined(separator: "/")
+        return components.url
+    }
+
+    private static func fetchAndRewrite(_ url: URL, headers: [String: String]) async -> URL? {
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        for (key, value) in headers where !value.isEmpty {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        if request.value(forHTTPHeaderField: "User-Agent") == nil {
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let text = String(data: data, encoding: .utf8),
+                  let rewritten = rewriteMaster(text, base: url) else { return nil }
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("x-hls-\(UUID().uuidString).m3u8")
+            try rewritten.write(to: file, atomically: true, encoding: .utf8)
+            PipProbe.log("xHls.rewrite", ["host": url.host ?? "?", "ok": true])
+            return file
+        } catch {
+            PipProbe.log("xHls.rewrite", ["host": url.host ?? "?", "ok": false])
+            return nil
+        }
+    }
+
+    private static func rewriteMaster(_ text: String, base: URL) -> String? {
+        let lines = text.split(whereSeparator: \.isNewline).map {
+            String($0).trimmingCharacters(in: .whitespaces)
+        }
+        guard lines.contains(where: { $0.hasPrefix("#EXT-X-STREAM-INF:") }) else { return nil }
+        var output: [String] = []
+        var droppedAudio = false
+        var keptVideo = false
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            if line.isEmpty {
+                index += 1
+                continue
+            }
+            if line.hasPrefix("#EXT-X-STREAM-INF:") {
+                var next = index + 1
+                while next < lines.count, lines[next].isEmpty { next += 1 }
+                guard next < lines.count, !lines[next].hasPrefix("#") else {
+                    output.append(line)
+                    index += 1
+                    continue
+                }
+                let absolute = absolutize(lines[next], base: base)
+                if isAudioOnlyVariant(inf: line, uri: absolute) {
+                    droppedAudio = true
+                } else {
+                    output.append(line)
+                    output.append(absolute)
+                    keptVideo = true
+                }
+                index = next + 1
+                continue
+            }
+            if line.hasPrefix("#EXT-X-MEDIA:") {
+                output.append(rewriteMediaURI(line, base: base))
+            } else {
+                output.append(line)
+            }
+            index += 1
+        }
+        guard droppedAudio, keptVideo else { return nil }
+        return output.joined(separator: "\n") + "\n"
+    }
+
+    private static func isAudioOnlyVariant(inf: String, uri: String) -> Bool {
+        let lowerURI = uri.lowercased()
+        let pathIsAudio = (lowerURI.contains("/mp4a/") || lowerURI.contains("/aud/"))
+            && !lowerURI.contains("avc1")
+            && !lowerURI.contains("hvc1")
+            && !lowerURI.contains("hev1")
+            && !lowerURI.contains("vp09")
+            && !lowerURI.contains("av01")
+        if pathIsAudio { return true }
+        guard let codecs = attribute(inf, named: "CODECS")?.lowercased() else { return false }
+        let videoMarkers = ["avc1", "hvc1", "hev1", "vp09", "vp9", "av01", "dvh1"]
+        if videoMarkers.contains(where: { codecs.contains($0) }) { return false }
+        return codecs.contains("mp4a") || codecs.contains("opus")
+            || codecs.contains("ac-3") || codecs.contains("ec-3")
+    }
+
+    private static func rewriteMediaURI(_ line: String, base: URL) -> String {
+        guard let raw = attribute(line, named: "URI") else { return line }
+        let absolute = absolutize(raw, base: base)
+        return line.replacingOccurrences(of: "URI=\"\(raw)\"", with: "URI=\"\(absolute)\"")
+    }
+
+    private static func attribute(_ line: String, named name: String) -> String? {
+        let key = name + "=\""
+        guard let start = line.range(of: key) else { return nil }
+        let rest = line[start.upperBound...]
+        guard let end = rest.firstIndex(of: "\"") else { return nil }
+        return String(rest[..<end])
+    }
+
+    private static func absolutize(_ raw: String, base: URL) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = URL(string: trimmed) else { return trimmed }
+        if parsed.scheme != nil { return parsed.absoluteString }
+        return URL(string: trimmed, relativeTo: base)?.absoluteURL.absoluteString ?? trimmed
     }
 }
 

@@ -134,7 +134,11 @@ final class PageMediaProbe {
     /// Prefer the URL the player is using; otherwise prefer HLS masters over preview MP4s.
     var bestOfflineCandidate: PageMediaCandidate? {
         let pool = playbackCandidates
-        if let pinned = pinnedPlaybackURL, !Self.isJunkOfflineURL(pinned), !Self.isLikelyPreviewURL(pinned) {
+        if let pinned = pinnedPlaybackURL,
+           matchesVisibleMedia(pinned),
+           !Self.isJunkOfflineURL(pinned),
+           !Self.isLikelyPreviewURL(pinned),
+           !Self.isAudioOnlyStreamURL(pinned) {
             if let match = pool.first(where: { Self.dedupeKey(for: $0.url) == Self.dedupeKey(for: pinned) }) {
                 return match
             }
@@ -157,25 +161,28 @@ final class PageMediaProbe {
         return rankedBest(in: pool)
     }
 
+    /// When the viewport video has a media id, never fall back to another asset.
+    private func matchesVisibleMedia(_ url: URL) -> Bool {
+        guard let preferred = preferredMediaID, !preferred.isEmpty else { return true }
+        return Self.url(url, matchesMediaID: preferred)
+    }
+
     private func rankedBest(in pool: [PageMediaCandidate]) -> PageMediaCandidate? {
-        let progressive = pool
+        let visiblePool = pool.filter { matchesVisibleMedia($0.url) }
+        guard !visiblePool.isEmpty else { return nil }
+        let progressive = visiblePool
             .filter { !$0.isHLS && !Self.isCMAFFragmentURL($0.url) && !Self.isJunkOfflineURL($0.url) }
             .sorted { lhs, rhs in
                 if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
                 return lhs.discoveredAt > rhs.discoveredAt
             }
             .first
-        let hlsPool = pool.filter { $0.isHLS && !Self.isJunkOfflineURL($0.url) }
+        let hlsPool = visiblePool.filter {
+            $0.isHLS && !Self.isJunkOfflineURL($0.url) && !Self.isAudioOnlyStreamURL($0.url)
+        }
         let hls: PageMediaCandidate? = {
-            let scoped: [PageMediaCandidate]
-            if let mediaID = preferredMediaID, !mediaID.isEmpty {
-                let matched = hlsPool.filter { Self.mediaID(from: $0.url) == mediaID }
-                scoped = matched.isEmpty ? hlsPool : matched
-            } else {
-                scoped = hlsPool
-            }
-            let masters = scoped.filter { Self.isHLSMasterURL($0.url) }
-            let ranked = masters.isEmpty ? scoped : masters
+            let masters = hlsPool.filter { Self.isHLSMasterURL($0.url) }
+            let ranked = masters.isEmpty ? hlsPool : masters
             return ranked.sorted { lhs, rhs in
                 if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
                 return lhs.discoveredAt > rhs.discoveredAt
@@ -191,7 +198,7 @@ final class PageMediaProbe {
             }
         }
         return progressive ?? hls
-            ?? pool.sorted { lhs, rhs in
+            ?? visiblePool.sorted { lhs, rhs in
                 if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
                 return lhs.discoveredAt > rhs.discoveredAt
             }.first
@@ -225,16 +232,12 @@ final class PageMediaProbe {
     }
 
     var bestHLSCandidate: PageMediaCandidate? {
-        let hls = playbackCandidates.filter { $0.isHLS && !Self.isJunkOfflineURL($0.url) }
-        let scoped: [PageMediaCandidate]
-        if let mediaID = preferredMediaID, !mediaID.isEmpty {
-            let matched = hls.filter { Self.mediaID(from: $0.url) == mediaID }
-            scoped = matched.isEmpty ? hls : matched
-        } else {
-            scoped = hls
+        let hls = playbackCandidates.filter {
+            $0.isHLS && !Self.isJunkOfflineURL($0.url) && !Self.isAudioOnlyStreamURL($0.url)
+                && matchesVisibleMedia($0.url)
         }
-        let masters = scoped.filter { Self.isHLSMasterURL($0.url) }
-        let pool = masters.isEmpty ? scoped : masters
+        let masters = hls.filter { Self.isHLSMasterURL($0.url) }
+        let pool = masters.isEmpty ? hls : masters
         return pool.sorted { lhs, rhs in
             if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
             return lhs.discoveredAt > rhs.discoveredAt
@@ -244,6 +247,9 @@ final class PageMediaProbe {
     func noteCurrentSrc(_ currentSrc: String?) {
         guard let currentSrc, let url = URL(string: currentSrc),
               Self.isHTTPURL(url), !Self.isJunkOfflineURL(url) else { return }
+        if let preferred = preferredMediaID, !preferred.isEmpty, !Self.url(url, matchesMediaID: preferred) {
+            return
+        }
         // Never pin preview/trailer MP4s as the "real" stream.
         if Self.isLikelyPreviewURL(url) {
             _ = noteMediaURL(url, mimeType: nil)
@@ -273,7 +279,22 @@ final class PageMediaProbe {
         return false
     }
 
+    static func url(_ url: URL, matchesMediaID mediaID: String) -> Bool {
+        if let id = self.mediaID(from: url) { return id == mediaID }
+        return url.absoluteString.contains(mediaID)
+    }
+
     static func mediaID(from url: URL) -> String? {
+        let path = url.path
+        let markers = [
+            "ext_tw_video_thumb/", "amplify_video_thumb/", "tweet_video_thumb/",
+            "ext_tw_video/", "amplify_video/", "tweet_video/"
+        ]
+        for marker in markers {
+            guard let range = path.range(of: marker) else { continue }
+            let digits = path[range.upperBound...].prefix { $0.isNumber }
+            if digits.count >= 8 { return String(digits) }
+        }
         let parts = url.path.split(separator: "/").map(String.init)
         for part in parts {
             let base = part.replacingOccurrences(of: ".mp4", with: "")
@@ -301,6 +322,46 @@ final class PageMediaProbe {
             }
         }
         return nil
+    }
+
+    /// A single file that carries both audio and video. Split HLS (separate audio and video playlists) is not muxed.
+    static func isMuxedContainerURL(_ url: URL) -> Bool {
+        if isAudioOnlyStreamURL(url) { return false }
+        let path = url.path.lowercased()
+        let full = url.absoluteString.lowercased()
+        if path.hasSuffix(".m3u8") || full.contains(".m3u8") || full.contains("mpegurl") { return false }
+        if path.hasSuffix(".m4s") || path.hasSuffix(".ts") { return false }
+        if path.contains("/aud/") || path.contains("/mp4a/") { return false }
+        if ["mp4", "webm", "mov"].contains(url.pathExtension.lowercased()) { return true }
+        if full.contains(".mp4") || full.contains(".webm") || full.contains(".mov") { return true }
+        if full.contains("mime=video/mp4") || full.contains("mime=video%2fmp4") { return true }
+        if full.contains("mime=video/webm") || full.contains("mime=video%2fwebm") { return true }
+        return false
+    }
+
+    /// Best single-file audio+video URL for the floating player. Split streams stay out.
+    var bestMuxedCandidate: PageMediaCandidate? {
+        playbackCandidates
+            .filter {
+                Self.isMuxedContainerURL($0.url)
+                    && matchesVisibleMedia($0.url)
+                    && !Self.isJunkOfflineURL($0.url)
+                    && !Self.isLikelyPreviewURL($0.url)
+            }
+            .sorted { lhs, rhs in
+                if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
+                return lhs.discoveredAt > rhs.discoveredAt
+            }
+            .first
+    }
+
+    /// X audio renditions (`/pl/mp4a/`, `/aud/`) have a timeline and no picture.
+    static func isAudioOnlyStreamURL(_ url: URL) -> Bool {
+        let path = url.path.lowercased()
+        if path.contains("/aud/") { return true }
+        let audioDir = path.contains("/mp4a/") || path.contains("/audio/")
+        let videoDir = path.contains("/avc1/") || path.contains("/hvc1/") || path.contains("/hev1/")
+        return audioDir && !videoDir
     }
 
     static func isHLSMasterURL(_ url: URL) -> Bool {
@@ -410,6 +471,18 @@ final class PageMediaProbe {
             }
             self.statusID = resolvedID
         }
+    }
+
+    /// Viewport video changed. Drop streams that belong to a different asset.
+    func noteVisibleMediaID(_ mediaID: String?) {
+        let trimmed = mediaID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let trimmed, !trimmed.isEmpty else { return }
+        guard preferredMediaID != trimmed else { return }
+        preferredMediaID = trimmed
+        if let pinned = pinnedPlaybackURL, !Self.url(pinned, matchesMediaID: trimmed) {
+            pinnedPlaybackURL = nil
+        }
+        candidates.removeAll { !Self.url($0.url, matchesMediaID: trimmed) }
     }
 
     @discardableResult
@@ -755,32 +828,71 @@ final class PageMediaProbe {
     return null;
   }
 
+  function isXPage() {
+    var h = (location.hostname || '').toLowerCase();
+    return h === 'x.com' || h.slice(-6) === '.x.com'
+      || h === 'twitter.com' || h.slice(-12) === '.twitter.com';
+  }
+
+  function tweetRoot(video) {
+    try {
+      if (!video || !video.closest) return null;
+      return video.closest('[data-testid="quoteTweet"]')
+        || video.closest('[data-testid="tweet"]')
+        || video.closest('article');
+    } catch (e) { return null; }
+  }
+
+  function scopedTweetHTML(video) {
+    var root = tweetRoot(video);
+    if (!root) return '';
+    try {
+      var clone = root.cloneNode(true);
+      var nested = clone.querySelectorAll('article, [data-testid="tweet"], [data-testid="quoteTweet"]');
+      for (var i = 0; i < nested.length; i++) {
+        if (nested[i] !== clone) nested[i].remove();
+      }
+      return String(clone.innerHTML || '');
+    } catch (e) { return ''; }
+  }
+
+  function collectTwMediaIDs(text, into) {
+    var re = /(?:ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb|ext_tw_video|amplify_video|tweet_video)\/(\d{8,})/g;
+    var m;
+    while ((m = re.exec(String(text || '')))) {
+      if (!into.seen[m[1]]) {
+        into.seen[m[1]] = 1;
+        into.ids.push(m[1]);
+      }
+    }
+  }
+
+  function visibleMediaIDs(video) {
+    var into = { seen: {}, ids: [] };
+    if (!video) return into.ids;
+    collectTwMediaIDs(video.poster || (video.getAttribute && video.getAttribute('poster')) || '', into);
+    if (into.ids.length) return into.ids;
+    collectTwMediaIDs(scopedTweetHTML(video), into);
+    return into.ids;
+  }
+
   function nearestStatusID(video) {
     try {
-      var article = video && video.closest && (video.closest('article') || video.closest('[data-testid="tweet"]'));
-      if (article) {
-        var link = article.querySelector('a[href*="/status/"]');
-        if (link && link.href) {
-          var fromArticle = videoIDFromHref(link.href);
-          if (fromArticle) return fromArticle;
+      var root = tweetRoot(video);
+      if (root) {
+        var links = root.querySelectorAll('a[href*="/status/"]');
+        for (var i = 0; i < links.length; i++) {
+          var link = links[i];
+          var owner = link.closest && (link.closest('[data-testid="quoteTweet"]')
+            || link.closest('[data-testid="tweet"]')
+            || link.closest('article'));
+          if (owner && owner !== root) continue;
+          if (!link.querySelector('time')) continue;
+          var fromTime = videoIDFromHref(link.href);
+          if (fromTime) return fromTime;
         }
       }
     } catch (e) {}
-    var node = video;
-    for (var i = 0; i < 8 && node; i++) {
-      try {
-        var a = node.querySelector && node.querySelector('a[href*="/status/"], a[href*="/video"], a[href*="/watch"], a[href*="/embed/"], a[href*="/v/"], a[href*="?v="]');
-        if (a && a.href) {
-          var id = videoIDFromHref(a.href);
-          if (id) return id;
-        }
-        if (node.tagName === 'A' && node.href) {
-          var id2 = videoIDFromHref(node.href);
-          if (id2) return id2;
-        }
-      } catch (e2) {}
-      node = node.parentElement;
-    }
     return videoIDFromHref(location.href);
   }
 
@@ -869,25 +981,29 @@ final class PageMediaProbe {
     }
   }
 
-  function collectResourceCandidates(video) {
+  function collectResourceCandidates(video, mediaIDs) {
     var out = [];
     var seen = {};
+    function belongs(u) {
+      if (!mediaIDs || !mediaIDs.length) return !isXPage();
+      for (var n = 0; n < mediaIDs.length; n++) {
+        if (u.indexOf(mediaIDs[n]) !== -1) return true;
+      }
+      return false;
+    }
     function push(u) {
       if (!u) return;
       u = String(u).replace(/\\u002F/g, '/').replace(/\\\//g, '/').replace(/&amp;/g, '&');
-      if (!u || seen[u] || !isMediaName(u)) return;
+      if (!u || seen[u] || !isMediaName(u) || !belongs(u)) return;
       seen[u] = 1;
       out.push(u);
     }
     function underLimit() { return out.length < 20; }
-    var root = null;
-    try {
-      root = video && video.closest && (video.closest('article') || video.closest('[data-testid="tweet"]'));
-    } catch (e) {}
-    if (root) {
-      try { scrapeMediaHTML(String(root.innerHTML || ''), push, underLimit); } catch (e2) {}
+    var html = scopedTweetHTML(video);
+    if (html) {
+      try { scrapeMediaHTML(html, push, underLimit); } catch (e2) {}
     }
-    // Only streams requested after the latest in-page navigation, so a previous post cannot win.
+    // Only streams requested after the latest in-page navigation, and only this video's asset.
     try {
       var entries = performance.getEntriesByType('resource') || [];
       var epoch = window.__mmMediaEpoch || 0;
@@ -897,7 +1013,7 @@ final class PageMediaProbe {
         push(entry.name);
       }
     } catch (e3) {}
-    if (!root && out.length === 0) {
+    if (!tweetRoot(video) && out.length === 0 && !isXPage()) {
       try {
         scrapeMediaHTML(String(document.documentElement && document.documentElement.innerHTML || ''), push, underLimit);
       } catch (e4) {}
@@ -954,15 +1070,18 @@ final class PageMediaProbe {
   }
 
   function report(eventName, video, extra) {
-    var v = video || visibleVideo() || firstVideo();
-    var resources = collectResourceCandidates(v);
+    var v = video || visibleVideo();
+    if (!v) return;
+    var mediaIDs = visibleMediaIDs(v);
+    var resources = collectResourceCandidates(v, mediaIDs);
     var payload = {
       event: eventName || 'playing',
       pageURL: String(location.href || ''),
       statusID: nearestStatusID(v),
-      currentSrc: v ? httpSrc(v) : null,
-      width: v ? (v.videoWidth || 0) : 0,
-      height: v ? (v.videoHeight || 0) : 0,
+      mediaID: mediaIDs.length ? mediaIDs[0] : null,
+      currentSrc: httpSrc(v),
+      width: v.videoWidth || 0,
+      height: v.videoHeight || 0,
       fullscreen: 0,
       resources: resources
     };
@@ -974,11 +1093,28 @@ final class PageMediaProbe {
     post(payload);
   }
 
+  window.__mmVisibleMedia = function() {
+    var shown = visiblePlayingVideo() || visibleVideo();
+    if (!shown) return null;
+    var ids = visibleMediaIDs(shown);
+    return {
+      mediaID: ids.length ? ids[0] : null,
+      statusID: nearestStatusID(shown),
+      pageURL: String(location.href || ''),
+      currentSrc: httpSrc(shown),
+      resources: collectResourceCandidates(shown, ids)
+    };
+  };
+
   function bindVideo(video) {
     if (!video || video.__mmPageMediaBound) return;
     video.__mmPageMediaBound = true;
-    ['play', 'playing', 'loadeddata', 'timeupdate'].forEach(function(evt) {
-      video.addEventListener(evt, function() { report('playing', video); }, true);
+    ['play', 'playing', 'loadeddata'].forEach(function(evt) {
+      video.addEventListener(evt, function() {
+        var shown = visiblePlayingVideo() || visibleVideo();
+        if (shown && shown !== video) return;
+        report('playing', video);
+      }, true);
     });
   }
 
@@ -1006,8 +1142,14 @@ final class PageMediaProbe {
     }, 1200);
   }, true);
 
-  setTimeout(function() { report('resources', firstVideo()); }, 800);
-  setTimeout(function() { report('resources', firstVideo()); }, 2500);
+  setTimeout(function() {
+    var shown = visibleVideo();
+    if (shown) report('resources', shown);
+  }, 800);
+  setTimeout(function() {
+    var shown = visibleVideo();
+    if (shown) report('resources', shown);
+  }, 2500);
 
   setInterval(function() {
     try {

@@ -84,8 +84,8 @@ Valuable for acquisition, retention, or polish. Listed in full so media, ads, We
 | Feature | Description |
 | --- | --- |
 | **Hide Shorts (Focus Mode)** | Hides YouTube Shorts shelves and redirects Shorts links to reduce distraction. |
-| **Play YouTube in Built-in Player** | Experimental: when a YouTube watch/Shorts video starts (or via PiP entry), resolve a direct stream URL and play it online in the built-in AV player — no file cache/download — to avoid in-page video ads. Falls back to the page player if resolve fails. |
-| **Play X Videos in Built-in Player** | Experimental: when an X/Twitter video plays (or via PiP entry), use a discovered twimg stream URL in the built-in AV player — online only, no download. Retries briefly if the stream is found after play starts; falls back to system PiP / page player. |
+| **Play YouTube in Built-in Player** | Experimental: when a YouTube watch/Shorts video starts (or via PiP entry), play an online combined audio+video stream in the built-in AV player — no file cache/download — to avoid in-page video ads. If that stream is missing, system PiP is used. |
+| **Play X Videos in Built-in Player** | Experimental: on a single X/Twitter post, play the in-view video from a combined audio+video file in the built-in AV player — online only, no download. Split streams use system PiP. The home timeline does not auto-open the player; toolbar PiP on a page with more than one video asks you to open the post first. |
 | **Fewer YouTube Video Ads** | Experimental, best-effort reduction of YouTube in-player ads (pre-roll / mid-roll style payloads). May stop working when YouTube changes; remote kill-switch / script updates supported. |
 | **YouTube video ad auto-skip** | When a skippable ad UI appears, automatically taps the skip control (alongside payload filtering). Part of the YouTube Ad Shield behavior. |
 | **YouTube dark appearance** | Applies a dark look when browsing YouTube. |

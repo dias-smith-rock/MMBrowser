@@ -24,6 +24,19 @@ enum XSiteProbe {
         return isXHost(host) || isAuthHost(host)
     }
 
+    /// x.com / twitter.com document, excluding twimg and t.co.
+    static func isXPage(_ url: URL?) -> Bool {
+        guard let host = url?.host?.lowercased() else { return false }
+        return host == "x.com" || host.hasSuffix(".x.com")
+            || host == "twitter.com" || host.hasSuffix(".twitter.com")
+    }
+
+    /// A single post permalink (`/status/123`), not the home timeline or a profile.
+    static func isStatusPermalink(_ url: URL?) -> Bool {
+        guard let url, isXPage(url) else { return false }
+        return url.path.range(of: "/status/[0-9]+", options: .regularExpression) != nil
+    }
+
     static func isXHost(_ host: String) -> Bool {
         host == "x.com"
             || host.hasSuffix(".x.com")

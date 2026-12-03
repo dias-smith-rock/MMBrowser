@@ -303,9 +303,9 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         return candidate
     }
 
-    /// Stream candidate for custom PiP (allows hosts blocked for offline save when a URL was discovered).
+    /// Muxed audio+video file for the floating player. Split HLS is left to system PiP.
     var pipStreamCandidate: PageMediaCandidate? {
-        pageMediaProbe.bestCandidate
+        pageMediaProbe.bestMuxedCandidate
     }
     private var httpsFallbackAttempted = false
     /// One-shot bypass after the user chooses Continue on a dangerous-site warning.
@@ -2097,8 +2097,12 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             }
             return
         }
+        if XSiteProbe.isXPage(webView?.url), !XSiteProbe.isStatusPermalink(webView?.url) {
+            Toast.show("This page has more than one video. Open the video, then tap again.", from: self)
+            return
+        }
         if AppSettings.xNativePlayerEnabled,
-           XSiteProbe.isXHost(webView?.url?.host?.lowercased() ?? "")
+           XSiteProbe.isStatusPermalink(webView?.url)
         {
             attemptXNativePlayback(reason: "pipChip", force: true) { [weak self] used in
                 guard let self, !used else { return }
@@ -2243,8 +2247,10 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         let statusID = body["statusID"] as? String
         let currentSrc = body["currentSrc"] as? String
         let resources = body["resources"] as? [String] ?? []
+        let mediaID = body["mediaID"] as? String
         PageMediaProbe.log("js.\(event)", [
             "statusID": statusID ?? "",
+            "mediaID": mediaID ?? "",
             "currentSrc": currentSrc ?? "",
             "resourceCount": resources.count,
             "w": body["width"] as? Int ?? 0,
@@ -2252,6 +2258,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         ])
 
         pageMediaProbe.notePageContext(pageURL: pageURL, statusID: statusID)
+        pageMediaProbe.noteVisibleMediaID(mediaID)
         pageMediaProbe.noteCurrentSrc(currentSrc)
         for raw in resources {
             let cleaned = raw.replacingOccurrences(of: "\\/", with: "/")
@@ -2277,10 +2284,11 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     /// Auto handoff when an X/Twitter video starts playing and a stream URL is available.
+    /// Home and other multi-video feeds stay on the page; only a single post permalink hands off.
     private func maybeHandoffXToNativePlayer(reason: String) {
         guard AppSettings.xNativePlayerEnabled else { return }
         guard !xNativeAutoHandoffSuppressed else { return }
-        guard XSiteProbe.isXHost(webView?.url?.host?.lowercased() ?? "") else { return }
+        guard XSiteProbe.isStatusPermalink(webView?.url) else { return }
         attemptXNativePlayback(reason: reason, force: false, completion: nil)
     }
 
@@ -2291,6 +2299,19 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         xNativeHandoffInFlight = false
         xNativeAutoHandoffSuppressed = true
         PipProbe.log("xNative.suppress", ["why": "userClose", "host": webView?.url?.host ?? "?"])
+    }
+
+    /// Custom player needs one combined audio+video file. Otherwise the page's system PiP takes over.
+    private func finishCustomPlayerAttempt(_ used: Bool, completion: ((Bool) -> Void)?) {
+        if used {
+            completion?(true)
+            return
+        }
+        if let completion {
+            completion(false)
+            return
+        }
+        enterPictureInPictureFromUserAction(showFailureToast: false, completion: nil)
     }
 
     /// Opens the built-in player for an X/Twitter stream discovered via PageMediaProbe (online only).
@@ -2318,71 +2339,123 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             return
         }
 
-        let statusId = pageMediaProbe.statusID
-            ?? PageMediaProbe.videoID(fromPageURL: pageURL.absoluteString)
-            ?? pageURL.absoluteString
+        func startFromCurrentProbe() {
+            let statusId = pageMediaProbe.statusID
+                ?? PageMediaProbe.videoID(fromPageURL: pageURL.absoluteString)
+                ?? pageURL.absoluteString
 
-        if let last = xNativeLastStatusId, last != statusId, CustomPipController.shared.isActive {
-            CustomPipController.shared.stop(reason: "xStatusChanged")
-            xNativeLastStatusId = nil
-        }
-
-        if !force,
-           xNativeLastStatusId == statusId,
-           CustomPipController.shared.isActive
-        {
-            completion?(true)
-            return
-        }
-        if xNativeHandoffInFlight, !force {
-            PipProbe.log("xNative.skip", ["why": "inflight", "id": statusId, "reason": reason])
-            completion?(false)
-            return
-        }
-
-        xNativeHandoffWorkItem?.cancel()
-        xNativeHandoffInFlight = true
-        PipProbe.log("xNative.begin", ["id": statusId, "reason": reason, "force": force])
-
-        func finish(_ used: Bool) {
-            xNativeHandoffInFlight = false
-            if used { xNativeLastStatusId = statusId }
-            completion?(used)
-        }
-
-        func tryStart() -> Bool {
-            guard let hostView = parent?.view ?? view.window else { return false }
-            guard pipStreamCandidate != nil else { return false }
-            return CustomPipController.shared.startFromUserAction(
-                web: self,
-                hostView: hostView
-            ) { used in
-                finish(used)
+            if let last = xNativeLastStatusId, last != statusId, CustomPipController.shared.isActive {
+                CustomPipController.shared.stop(reason: "xStatusChanged")
+                xNativeLastStatusId = nil
             }
-        }
 
-        if tryStart() { return }
-
-        // Probe often lands a beat after play — retry a few times before giving up.
-        let delays: [TimeInterval] = force ? [0.35, 0.9, 1.8] : [0.45, 1.2]
-        func schedule(_ index: Int) {
-            guard index < delays.count else {
-                PipProbe.log("xNative.miss", ["id": statusId, "reason": reason])
-                finish(false)
+            let visibleMedia = pageMediaProbe.preferredMediaID
+            let playingVisibleMedia = visibleMedia != nil
+                && CustomPipController.shared.streamMatches(mediaID: visibleMedia ?? "")
+            if !force,
+               xNativeLastStatusId == statusId,
+               CustomPipController.shared.isActive,
+               visibleMedia == nil || playingVisibleMedia
+            {
+                completion?(true)
                 return
             }
-            let work = DispatchWorkItem { [weak self] in
-                guard let self else {
+            if CustomPipController.shared.isActive,
+               let visibleMedia, !visibleMedia.isEmpty,
+               !CustomPipController.shared.streamMatches(mediaID: visibleMedia)
+            {
+                CustomPipController.shared.stop(reason: "xMediaChanged")
+                xNativeLastStatusId = nil
+            }
+            if xNativeHandoffInFlight, !force {
+                PipProbe.log("xNative.skip", ["why": "inflight", "id": statusId, "reason": reason])
+                completion?(false)
+                return
+            }
+
+            xNativeHandoffWorkItem?.cancel()
+            xNativeHandoffInFlight = true
+            PipProbe.log("xNative.begin", [
+                "id": statusId,
+                "media": pageMediaProbe.preferredMediaID ?? "",
+                "reason": reason,
+                "force": force
+            ])
+
+            func finish(_ used: Bool) {
+                xNativeHandoffInFlight = false
+                if used { xNativeLastStatusId = statusId }
+                self.finishCustomPlayerAttempt(used, completion: completion)
+            }
+
+            func tryStart() -> Bool {
+                guard let hostView = parent?.view ?? view.window else { return false }
+                guard pipStreamCandidate != nil else { return false }
+                return CustomPipController.shared.startFromUserAction(
+                    web: self,
+                    hostView: hostView
+                ) { used in
+                    finish(used)
+                }
+            }
+
+            if tryStart() { return }
+
+            // Probe often lands a beat after play — retry a few times before giving up.
+            let delays: [TimeInterval] = force ? [0.35, 0.9, 1.8] : [0.45, 1.2]
+            func schedule(_ index: Int) {
+                guard index < delays.count else {
+                    PipProbe.log("xNative.miss", ["id": statusId, "reason": reason])
                     finish(false)
                     return
                 }
-                if tryStart() { return }
-                schedule(index + 1)
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else {
+                        finish(false)
+                        return
+                    }
+                    if tryStart() { return }
+                    schedule(index + 1)
+                }
+                xNativeHandoffWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + delays[index], execute: work)
             }
-            xNativeHandoffWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + delays[index], execute: work)
+            schedule(0)
         }
-        schedule(0)
+
+        if force, let webView {
+            webView.evaluateJavaScript("window.__mmVisibleMedia && window.__mmVisibleMedia()") { [weak self] result, _ in
+                DispatchQueue.main.async {
+                    guard let self else {
+                        completion?(false)
+                        return
+                    }
+                    self.ingestVisibleMediaSnapshot(result)
+                    startFromCurrentProbe()
+                }
+            }
+            return
+        }
+        startFromCurrentProbe()
+    }
+
+    /// Applies the viewport video snapshot returned by `__mmVisibleMedia`.
+    private func ingestVisibleMediaSnapshot(_ result: Any?) {
+        guard let body = result as? [String: Any] else { return }
+        let resources = (body["resources"] as? [String])
+            ?? (body["resources"] as? [Any])?.compactMap { $0 as? String }
+            ?? []
+        pageMediaProbe.notePageContext(
+            pageURL: body["pageURL"] as? String,
+            statusID: body["statusID"] as? String
+        )
+        pageMediaProbe.noteVisibleMediaID(body["mediaID"] as? String)
+        pageMediaProbe.noteCurrentSrc(body["currentSrc"] as? String)
+        for raw in resources {
+            let cleaned = raw.replacingOccurrences(of: "\\/", with: "/")
+            guard let url = URL(string: cleaned) else { continue }
+            _ = pageMediaProbe.noteMediaURL(url, mimeType: nil)
+        }
     }
 
     /// Resolves a YouTube stream and opens the built-in player (online only, no cache).
@@ -2447,15 +2520,13 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     completion?(false)
                     return
                 }
-                guard let streamURL = playback.preferredStreamURL(preferVideo: true)
-                    ?? playback.preferredStreamURL(preferVideo: false)
-                else {
-                    PipProbe.log("ytNative.resolve.miss", ["id": videoId, "why": "noURL"])
-                    completion?(false)
+                guard let streamURL = playback.preferredStreamURL(preferVideo: true) else {
+                    PipProbe.log("ytNative.resolve.miss", ["id": videoId, "why": "noMuxedURL"])
+                    self.finishCustomPlayerAttempt(false, completion: completion)
                     return
                 }
                 guard let hostView else {
-                    completion?(false)
+                    self.finishCustomPlayerAttempt(false, completion: completion)
                     return
                 }
                 self.youtubeNativeLastVideoId = videoId
@@ -2465,11 +2536,11 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     headers: YouTubeStreamResolver.streamPlaybackHeaders,
                     web: self,
                     hostView: hostView
-                ) { used in
-                    completion?(used)
+                ) { [weak self] used in
+                    self?.finishCustomPlayerAttempt(used, completion: completion)
                 }
                 if !started {
-                    completion?(false)
+                    self.finishCustomPlayerAttempt(false, completion: completion)
                 }
                 PipProbe.log("ytNative.resolve.ok", [
                     "id": videoId,
@@ -2481,7 +2552,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     "id": videoId,
                     "err": error.localizedDescription
                 ])
-                completion?(false)
+                self.finishCustomPlayerAttempt(false, completion: completion)
             }
         }
     }
@@ -2581,7 +2652,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                         return
                     }
                     if AppSettings.xNativePlayerEnabled,
-                       XSiteProbe.isXHost(self.webView?.url?.host?.lowercased() ?? "")
+                       XSiteProbe.isStatusPermalink(self.webView?.url)
                     {
                         self.attemptXNativePlayback(reason: "userPlay", force: false, completion: nil)
                         PipSession.handleTrustedUserPlay(from: self)
