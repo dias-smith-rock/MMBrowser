@@ -90,6 +90,39 @@ enum TabSnapshotStore {
         return UUID(uuidString: base)
     }
 
+    /// WKWebView often returns a solid black or white bitmap on device when the page is covered or the video layer is missing.
+    static func isMostlyBlank(_ image: UIImage) -> Bool {
+        let side: CGFloat = 24
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let small = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            image.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
+        guard let cg = small.cgImage, cg.width > 0, cg.height > 0 else { return true }
+        let w = cg.width
+        let h = cg.height
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(
+            data: &data,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var extreme = 0
+        let total = w * h
+        for i in 0..<total {
+            let o = i * 4
+            let lum = (Int(data[o]) + Int(data[o + 1]) + Int(data[o + 2])) / 3
+            if lum < 8 || lum > 248 { extreme += 1 }
+        }
+        return Double(extreme) / Double(total) > 0.97
+    }
+
     private static func scaled(_ image: UIImage, maxSide: CGFloat) -> UIImage {
         let size = image.size
         let longest = max(size.width, size.height)
