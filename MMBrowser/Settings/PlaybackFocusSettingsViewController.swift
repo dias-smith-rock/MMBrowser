@@ -93,7 +93,7 @@ final class PlaybackFocusSettingsViewController: UIViewController, UITableViewDa
                 cell.accessoryView = makeSwitch(on: AppSettings.hideShortsEnabled, action: #selector(shortsChanged(_:)))
             } else if indexPath.row == 1 {
                 cell.textLabel?.text = "Play YouTube in Built-in Player".l10n
-                cell.detailTextLabel?.text = "Online stream · no download · fewer page ads".l10n
+                cell.detailTextLabel?.text = "Tap a video to play here · page opens if it fails".l10n
                 cell.selectionStyle = .none
                 cell.accessoryView = makeSwitch(on: AppSettings.youtubeNativePlayerEnabled, action: #selector(ytNativeChanged(_:)))
             } else if indexPath.row == 2 {

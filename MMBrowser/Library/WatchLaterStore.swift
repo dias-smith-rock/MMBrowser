@@ -171,13 +171,21 @@ final class WatchLaterStore {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         items[index].hasVideo = true
         items[index].videoFileName = fileName
-        refreshCacheState(at: index)
+        if items[index].hasVideoFile {
+            items[index].cacheState = "ready"
+        } else {
+            refreshCacheState(at: index)
+        }
         saveNow()
     }
 
     func markCacheFailed(id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        items[index].cacheState = "failed"
+        if items[index].hasVideoFile {
+            items[index].cacheState = "ready"
+        } else {
+            items[index].cacheState = "failed"
+        }
         saveNow()
     }
 

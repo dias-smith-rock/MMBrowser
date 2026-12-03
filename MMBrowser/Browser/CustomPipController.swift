@@ -34,6 +34,13 @@ final class CustomPipController: NSObject {
     private var suppressForegroundRestore = false
     private var nowPlayingTitle = "Video"
     private var streamURL: URL?
+    private var streamHeaders: [String: String] = [:]
+
+    /// The file the floating player is actually playing, for Watch Later.
+    var cacheablePlayback: (url: URL, title: String, headers: [String: String])? {
+        guard mode != .idle, let streamURL, PageMediaProbe.isMuxedContainerURL(streamURL) else { return nil }
+        return (streamURL, nowPlayingTitle, streamHeaders)
+    }
     /// Local master playlist with X's audio-only rendition removed.
     private var rewrittenPlaylistURL: URL?
     private var didUserCloseSystemPip = false
@@ -113,6 +120,7 @@ final class CustomPipController: NSObject {
             ?? candidate.url.host
             ?? "Video"
         self.streamURL = candidate.url
+        self.streamHeaders = [:]
         self.didUserCloseSystemPip = false
         self.pendingStartCompletion = completion
         self.didReportStartResult = false
@@ -135,6 +143,7 @@ final class CustomPipController: NSObject {
                     allHeaders[k] = v
                 }
             }
+            self.streamHeaders = allHeaders
             self.startPlayer(url: candidate.url, headers: allHeaders, hostView: hostView)
             PipSession.claim(web)
         }
@@ -184,6 +193,7 @@ final class CustomPipController: NSObject {
             ?? web.webView?.title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             ?? "YouTube"
         self.streamURL = url
+        self.streamHeaders = headers
         self.didUserCloseSystemPip = false
         self.pendingStartCompletion = completion
         self.didReportStartResult = false
@@ -242,6 +252,18 @@ final class CustomPipController: NSObject {
         Self.rememberFloatingLayout(frame: next, size: sizeToStore, in: hostView)
     }
 
+    /// A new document clears the page flag. Put it back while this tab's float is still up.
+    func restoreCustomPlayerPageFlag(for web: WebViewController) {
+        guard mode != .idle, webController === web else { return }
+        syncCustomPlayerActiveFlag(true)
+    }
+
+    /// Tells the page script that the floating player owns playback, so scroll autoplay must not dismiss it.
+    private func syncCustomPlayerActiveFlag(_ active: Bool) {
+        let js = "window.__mmCustomPlayerActive = \(active ? "true" : "false");"
+        webController?.webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     /// User tapped play on a webpage — leave custom float so inline media can take over.
     func dismissForPageUserPlay(from web: WebViewController) {
         if let until = suppressPageUserPlayDismissUntil, until > Date() {
@@ -262,6 +284,7 @@ final class CustomPipController: NSObject {
 
     func stop(reason: String) {
         PipProbe.log("customPip.stop", ["reason": reason, "mode": "\(mode)"])
+        syncCustomPlayerActiveFlag(false)
         readyTimeoutWorkItem?.cancel()
         readyTimeoutWorkItem = nil
         clearSleepTimer(notifyUI: false, analyticsAction: nil)
@@ -298,6 +321,7 @@ final class CustomPipController: NSObject {
         mode = .idle
         isHandoffInProgress = false
         streamURL = nil
+        streamHeaders = [:]
         if reason != "restart" {
             startGeneration += 1
         }
@@ -398,6 +422,7 @@ final class CustomPipController: NSObject {
         mode = .custom
         updateNowPlaying(isPlaying: true)
         remoteCommandsEnabled(true)
+        syncCustomPlayerActiveFlag(true)
         PipProbe.log("customPip.start", [
             "host": streamURL?.host ?? url.host ?? "?",
             "hls": (streamURL ?? url).absoluteString.lowercased().contains(".m3u8"),

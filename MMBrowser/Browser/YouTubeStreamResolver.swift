@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 
 /// Resolves a YouTube videoId to an AVPlayer-friendly progressive/HLS URL (online only).
 /// Ported from YTLite's ANDROID Innertube fast path — no nsig / signatureCipher / poToken.
@@ -462,6 +463,83 @@ enum YouTubeStreamResolver {
         default: return nil
         }
     }
+}
+
+/// Captures a tap on a YouTube song/video link so native code can resolve it
+/// before the watch page opens.
+enum YouTubeLinkPlayback {
+    static let handlerName = "mmYouTubeLinkPlay"
+
+    static var userScript: WKUserScript {
+        WKUserScript(
+            source: scriptSource,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+    }
+
+    /// Safe to evaluate into an already-loaded YouTube document.
+    static var scriptSourceForEvaluation: String { scriptSource }
+
+    private static let scriptSource = """
+    (function(){
+      if (window.__mmYTLinkPlayInstalled) return;
+      window.__mmYTLinkPlayInstalled = true;
+      if (typeof window.__mmYTNativePlay !== 'boolean') window.__mmYTNativePlay = false;
+      function videoIdFromURL(href) {
+        try {
+          var u = new URL(href, location.href);
+          var h = (u.hostname || '').toLowerCase();
+          var yt = h === 'youtu.be' || h === 'youtube.com' || h.slice(-12) === '.youtube.com'
+            || h === 'youtube-nocookie.com' || h.slice(-21) === '.youtube-nocookie.com';
+          if (!yt) return null;
+          if (h === 'youtu.be') {
+            var parts = (u.pathname || '').split('/').filter(Boolean);
+            var id = parts[0] || '';
+            return id.length >= 6 ? id : null;
+          }
+          var path = u.pathname || '';
+          var lower = path.toLowerCase();
+          if (lower.indexOf('/shorts/') === 0 || lower.indexOf('/embed/') === 0 || lower.indexOf('/live/') === 0) {
+            var segs = path.split('/').filter(Boolean);
+            var last = segs[segs.length - 1] || '';
+            var lastLower = last.toLowerCase();
+            if (last.length >= 6 && lastLower !== 'shorts' && lastLower !== 'embed' && lastLower !== 'live') return last;
+          }
+          var v = u.searchParams.get('v');
+          if (v && v.length >= 6) return v;
+          return null;
+        } catch (e) { return null; }
+      }
+      document.addEventListener('click', function(e) {
+        if (!window.__mmYTNativePlay) return;
+        if (!e.isTrusted || e.button !== 0) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        var path = e.composedPath ? e.composedPath() : [e.target];
+        var href = null;
+        var id = null;
+        for (var i = 0; i < path.length; i++) {
+          var n = path[i];
+          if (!n || n.nodeType !== 1) continue;
+          if (!href && n.tagName === 'A' && n.href) href = n.href;
+          if (!id && n.getAttribute) {
+            var dataId = n.getAttribute('data-video-id');
+            if (dataId && dataId.length >= 6 && dataId.indexOf(',') === -1 && dataId.indexOf(' ') === -1) id = dataId;
+          }
+          if (href && id) break;
+        }
+        if (!id && href) id = videoIdFromURL(href);
+        if (!id) return;
+        if (id === videoIdFromURL(location.href)) return;
+        if (!href) href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(id);
+        e.preventDefault();
+        try { e.stopImmediatePropagation(); } catch (err) { try { e.stopPropagation(); } catch (err2) {} }
+        try {
+          window.webkit.messageHandlers.mmYouTubeLinkPlay.postMessage({ videoId: id, href: href });
+        } catch (err3) {}
+      }, true);
+    })();
+    """
 }
 
 private extension String {

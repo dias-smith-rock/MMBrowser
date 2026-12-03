@@ -85,7 +85,7 @@ Valuable for acquisition, retention, or polish. Listed in full so media, ads, We
 | Feature | Description |
 | --- | --- |
 | **Hide Shorts (Focus Mode)** | Hides YouTube Shorts shelves and redirects Shorts links to reduce distraction. |
-| **Play YouTube in Built-in Player** | Experimental: when the user taps PiP on a YouTube watch/Shorts video, play an online combined audio+video stream in the built-in AV player — no file cache/download — to avoid in-page video ads. Play, pause, seek, and position stay in sync with the system Now Playing controls. If that stream is missing, system PiP is used. Playback does not start PiP by itself. |
+| **Play YouTube in Built-in Player** | Experimental: on a YouTube page, tapping a song or video link resolves the stream first. When a combined audio+video stream is found, it plays in the built-in floating player and the watch page stays closed. If that resolve fails, the watch page opens. Tapping PiP on an already-open watch/Shorts video still uses the built-in player, then system PiP if the stream is missing. Online only, no download. Play, pause, seek, and position stay in sync with the system Now Playing controls. Playback does not start PiP by itself. |
 | **Play X Videos in Built-in Player** | Experimental: when the user taps PiP on a single X/Twitter post, play the in-view video from a combined audio+video file in the built-in AV player — online only, no download. Play, pause, seek, and position stay in sync with the system Now Playing controls. Split streams use system PiP. Playback does not start PiP by itself. |
 | **Fewer YouTube Video Ads** | Experimental, best-effort reduction of YouTube in-player ads (pre-roll / mid-roll style payloads). May stop working when YouTube changes; remote kill-switch / script updates supported. |
 | **YouTube video ad auto-skip** | When a skippable ad UI appears, automatically taps the skip control (alongside payload filtering). Part of the YouTube Ad Shield behavior. |
@@ -115,7 +115,7 @@ Native player used for supported streams (alongside system PiP where applicable)
 | **Sticky Picture in Picture** | Prefer keeping PiP / advancing to the next video when sticky mode is on (including background handoff helpers). |
 | **Background Audio** | Keep supported video/audio playing after leaving the app (Settings toggle; works with media keep-alive paths). |
 | **Manual PiP from toolbar** | Start PiP from the bottom toolbar. When the viewport has one video, that video is the one that enters PiP. |
-| **PiP button** | Draggable PiP chip shown only when the page has one primary non-ad player. Thumbnails, previews, hidden videos, and ads do not count. Tap it to PiP the single video in the viewport; videos do not enter PiP on their own. |
+| **PiP button** | Draggable PiP chip shown only when the page has one primary non-ad player. Thumbnails, previews, hidden videos, and ads do not count. Tap it to PiP the single video in the viewport; videos do not enter PiP on their own. When that tap plays in the built-in floating player, the video is saved to Watch Later. |
 
 ### 2.4 Web Editor
 
@@ -136,7 +136,7 @@ Native player used for supported streams (alongside system PiP where applicable)
 | Feature | Description |
 | --- | --- |
 | **Reading List** | Save pages for later; supports offline-oriented saving (isolated per Space). |
-| **Watch Later** | Save videos/pages to watch later (isolated per Space), with offline-oriented options where applicable. Empty list shows an intro and how-to (menu → Add to Watch Later; Background Audio tip). |
+| **Watch Later** | Save videos/pages to watch later (isolated per Space), with offline-oriented options where applicable. Tapping PiP, when playback uses the built-in floating player, also saves that video into Watch Later for the current Space. Empty list shows an intro and how-to (menu → Add to Watch Later; Background Audio tip). |
 | **Reader Mode** | Simplified reading view for articles. |
 | **Find on Page** | Search text within the current page. |
 | **Translate** | Open translation for the current page (e.g. via Google Translate flow). |

@@ -2307,6 +2307,32 @@ enum MediaPlaybackSupport {
             mo.observe(document.documentElement || document, { childList: true, subtree: true });
           } catch (e) {}
 
+          var mediaGestureAt = 0;
+          var mediaGestureMoved = false;
+          var mediaGestureX = 0;
+          var mediaGestureY = 0;
+          function noteMediaGestureStart(x, y) {
+            mediaGestureAt = Date.now();
+            mediaGestureMoved = false;
+            mediaGestureX = x || 0;
+            mediaGestureY = y || 0;
+          }
+          function noteMediaGestureMove(x, y) {
+            if (!mediaGestureAt) return;
+            if (Math.abs((x || 0) - mediaGestureX) > 12 || Math.abs((y || 0) - mediaGestureY) > 12) {
+              mediaGestureMoved = true;
+            }
+          }
+          function recentMediaTap() {
+            return mediaGestureAt > 0 && !mediaGestureMoved && (Date.now() - mediaGestureAt) < 1000;
+          }
+          document.addEventListener('pointerdown', function(e) {
+            noteMediaGestureStart(e.clientX, e.clientY);
+          }, true);
+          document.addEventListener('pointermove', function(e) {
+            noteMediaGestureMove(e.clientX, e.clientY);
+          }, true);
+
           document.addEventListener('play', function(e) {
             var v = e.target;
             if (v && v.tagName === 'VIDEO') {
@@ -2315,8 +2341,14 @@ enum MediaPlaybackSupport {
               if (isYouTubeMusic()) {
                 exitInvisibleMusicHtmlPip();
               }
-              // Trusted = user gesture. Lets native release PiP on another tab so audio can start.
-              if (e.isTrusted && document.visibilityState === 'visible') {
+              // A scroll starts YouTube previews with a trusted play event. That is not a tap.
+              var tapped = e.isTrusted && recentMediaTap();
+              if (window.__mmCustomPlayerActive && !tapped) {
+                try { v.pause(); } catch (err) {}
+                return;
+              }
+              // A real tap lets native release the floating player so inline video can take over.
+              if (tapped && document.visibilityState === 'visible') {
                 postUserPlay();
                 // First tap often loses the AVAudioSession race while the other tab exits PiP.
                 retryPlayAfterTakeover(v);

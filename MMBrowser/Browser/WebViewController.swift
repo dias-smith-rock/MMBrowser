@@ -285,6 +285,11 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     private var didSetupWebView = false
     /// YouTube Dark / Shorts / AdShield / YT viewport — installed before first YT document load.
     private var didInstallYouTubeScripts = false
+    /// Click capture that resolves a tapped song/video before the watch page opens.
+    private var didInstallYouTubeLinkPlayScript = false
+    private var youtubeNativePlayerObserver: NSObjectProtocol?
+    /// Bumps when a newer song tap replaces an in-flight resolve, so a failed older tap does not open its page.
+    private var youtubeLinkPlaybackGeneration = 0
     /// Large media/PiP bridge — installed before first likely-media document load (or PiP intent).
     private var didInstallMediaScript = false
     private var didInstallPageMediaScript = false
@@ -414,6 +419,13 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         view.backgroundColor = BrowserTheme.background
         setupErrorView()
         setupWebView()
+        youtubeNativePlayerObserver = NotificationCenter.default.addObserver(
+            forName: .youtubeNativePlayerChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.syncYouTubeLinkPlaybackFlag()
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -488,6 +500,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             config.userContentController.add(proxy, name: PageMediaProbe.handlerName)
             config.userContentController.addUserScript(BrowserAutofillCoordinator.userScript)
         }
+        config.userContentController.add(proxy, name: YouTubeLinkPlayback.handlerName)
         // Default WKWebView UA omits "Safari/…" which makes x.com issue x-safari-https:// kickouts.
         config.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
         if #available(iOS 13.0, *) {
@@ -958,6 +971,9 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 }
                 webView.evaluateJavaScript(FacebookSponsoredShield.scriptSourceForEvaluation, completionHandler: nil)
             }
+        }
+        if YouTubeDarkMode.isYouTube(url) {
+            installYouTubeLinkPlaybackScriptIfNeeded()
         }
         guard YouTubeDarkMode.isYouTube(url), !didInstallYouTubeScripts else { return }
         didInstallYouTubeScripts = true
@@ -1472,6 +1488,11 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: MediaPlaybackSupport.pipHandlerName)
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: XSiteProbe.handlerName)
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: AdBlockManager.blockCountHandlerName)
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: YouTubeLinkPlayback.handlerName)
+        if let youtubeNativePlayerObserver {
+            NotificationCenter.default.removeObserver(youtubeNativePlayerObserver)
+            self.youtubeNativePlayerObserver = nil
+        }
         if let pipForegroundObserver {
             NotificationCenter.default.removeObserver(pipForegroundObserver)
             self.pipForegroundObserver = nil
@@ -1501,15 +1522,9 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         config.cornerStyle = .capsule
         config.baseForegroundColor = .white
         config.baseBackgroundColor = BrowserTheme.chromeBlue
-        config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
         config.image = UIImage(systemName: "pip.enter")
-        config.imagePadding = 6
-        config.title = "PiP".l10n
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = .systemFont(ofSize: 13, weight: .semibold)
-            return outgoing
-        }
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
         button.configuration = config
         button.layer.shadowColor = UIColor.black.cgColor
         button.layer.shadowOpacity = 0.35
@@ -1564,7 +1579,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             size = pipEntryButton.bounds.size
         }
         if size.width < 1 || size.height < 1 {
-            size = CGSize(width: 72, height: 36)
+            size = CGSize(width: 44, height: 44)
         }
         return size
     }
@@ -2225,8 +2240,13 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 return
             }
             attemptYouTubeNativePlayback(reason: reason, force: true, overrideVideoId: overrideId) { [weak self] used in
-                guard let self, !used else {
-                    if used { completion?(true) }
+                guard let self else {
+                    completion?(used)
+                    return
+                }
+                if used {
+                    self.saveBuiltInPlayerVideoToWatchLater()
+                    completion?(true)
                     return
                 }
                 system()
@@ -2253,8 +2273,13 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 force: true,
                 trustCurrentProbe: viewportLocked
             ) { [weak self] used in
-                guard let self, !used else {
-                    if used { completion?(true) }
+                guard let self else {
+                    completion?(used)
+                    return
+                }
+                if used {
+                    self.saveBuiltInPlayerVideoToWatchLater()
+                    completion?(true)
                     return
                 }
                 system()
@@ -2268,8 +2293,13 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 web: self,
                 hostView: hostView
             ) { [weak self] usedCustom in
-                guard let self, !usedCustom else {
-                    if usedCustom { completion?(true) }
+                guard let self else {
+                    completion?(usedCustom)
+                    return
+                }
+                if usedCustom {
+                    self.saveBuiltInPlayerVideoToWatchLater()
+                    completion?(true)
                     return
                 }
                 system()
@@ -2901,6 +2931,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         reason: String,
         force: Bool,
         overrideVideoId: String? = nil,
+        allowMusicHost: Bool = false,
         completion: ((Bool) -> Void)? = nil
     ) {
         guard AppSettings.youtubeNativePlayerEnabled else {
@@ -2909,7 +2940,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         }
         guard let pageURL = webView?.url,
               YouTubeDarkMode.isYouTube(pageURL),
-              !YouTubeDarkMode.isYouTubeMusic(pageURL)
+              allowMusicHost || !YouTubeDarkMode.isYouTubeMusic(pageURL)
         else {
             completion?(false)
             return
@@ -2992,6 +3023,75 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 self.finishCustomPlayerAttempt(false, completion: completion)
             }
         }
+    }
+
+    /// A tapped song/video on YouTube. Resolve first; open the watch page only if that fails.
+    private func beginYouTubeLinkPlayback(videoId: String, fallbackURL: URL) {
+        let videoId = videoId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard videoId.count >= 6 else {
+            load(url: fallbackURL)
+            return
+        }
+        guard AppSettings.youtubeNativePlayerEnabled, YouTubeDarkMode.isYouTube(webView?.url) else {
+            load(url: fallbackURL)
+            return
+        }
+        if youtubeNativeLastVideoId == videoId, CustomPipController.shared.isActive {
+            return
+        }
+        if youtubeNativeResolveInFlightId == videoId {
+            return
+        }
+        youtubeLinkPlaybackGeneration += 1
+        let generation = youtubeLinkPlaybackGeneration
+        MediaPlaybackSupport.pauseMediaIfNeeded(in: webView, owner: nil)
+        PipProbe.log("ytNative.link", ["id": videoId])
+        attemptYouTubeNativePlayback(
+            reason: "link",
+            force: true,
+            overrideVideoId: videoId,
+            allowMusicHost: true
+        ) { [weak self] used in
+            guard let self, self.youtubeLinkPlaybackGeneration == generation else { return }
+            guard !used else { return }
+            self.load(url: fallbackURL)
+        }
+    }
+
+    private func installYouTubeLinkPlaybackScriptIfNeeded() {
+        guard let webView else { return }
+        if !didInstallYouTubeLinkPlayScript {
+            didInstallYouTubeLinkPlayScript = true
+            webView.configuration.userContentController.addUserScript(YouTubeLinkPlayback.userScript)
+        }
+        webView.evaluateJavaScript(YouTubeLinkPlayback.scriptSourceForEvaluation, completionHandler: nil)
+        syncYouTubeLinkPlaybackFlag()
+    }
+
+    private func syncYouTubeLinkPlaybackFlag() {
+        let enabled = AppSettings.youtubeNativePlayerEnabled ? "true" : "false"
+        webView?.evaluateJavaScript("window.__mmYTNativePlay = \(enabled);", completionHandler: nil)
+    }
+
+    private func youtubeWatchFallback(videoId: String, href: String?) -> URL {
+        if let href, let url = URL(string: href),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https",
+           YouTubeDarkMode.isYouTube(url),
+           YouTubeStreamResolver.videoId(from: url) == videoId {
+            return url
+        }
+        return URL(string: "https://www.youtube.com/watch?v=\(videoId)")!
+    }
+
+    fileprivate func handleYouTubeLinkPlayMessage(_ message: WKScriptMessage) {
+        guard message.name == YouTubeLinkPlayback.handlerName,
+              let body = message.body as? [String: Any],
+              let videoId = (body["videoId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              videoId.count >= 6
+        else { return }
+        let fallback = youtubeWatchFallback(videoId: videoId, href: body["href"] as? String)
+        beginYouTubeLinkPlayback(videoId: videoId, fallbackURL: fallback)
     }
 
     /// Starts a cookie-aware download for the best offline candidate (progressive MP4, else HLS).
@@ -3080,7 +3180,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     guard let self else { return }
                     MediaPlaybackSupport.configureAudioSessionIfNeeded()
                     // Page play does not start PiP. A tap on the PiP button does.
-                    // Trusted page play exits custom float so inline video can take over.
+                    // An explicit tap on a page video exits the float. Scroll autoplay does not.
                     CustomPipController.shared.dismissForPageUserPlay(from: self)
                     PipSession.handleTrustedUserPlay(from: self)
                 }
@@ -3254,6 +3354,8 @@ private final class WebViewScriptProxy: NSObject, WKScriptMessageHandler {
             target?.handleXSiteProbeMessage(message)
         case PageMediaProbe.handlerName:
             target?.handlePageMediaMessage(message)
+        case YouTubeLinkPlayback.handlerName:
+            target?.handleYouTubeLinkPlayMessage(message)
         default:
             break
         }
@@ -3407,6 +3509,17 @@ extension WebViewController: WKNavigationDelegate {
             if let redirected = YouTubeShortsFocus.redirectTarget(for: url), redirected != url {
                 decisionHandler(.cancel)
                 load(url: redirected)
+                return
+            }
+
+            if isMainFrame,
+               navigationAction.navigationType == .linkActivated,
+               AppSettings.youtubeNativePlayerEnabled,
+               YouTubeDarkMode.isYouTube(webView.url),
+               let videoId = YouTubeStreamResolver.videoId(from: url),
+               videoId != YouTubeStreamResolver.videoId(from: webView.url) {
+                decisionHandler(.cancel)
+                beginYouTubeLinkPlayback(videoId: videoId, fallbackURL: url)
                 return
             }
 
@@ -3568,6 +3681,10 @@ extension WebViewController: WKNavigationDelegate {
             }
         }
         desktopUAHintGeneration += 1
+        if YouTubeDarkMode.isYouTube(webView.url) {
+            installYouTubeLinkPlaybackScriptIfNeeded()
+        }
+        CustomPipController.shared.restoreCustomPlayerPageFlag(for: self)
         recordNavigationHistory(from: webView.url)
         notifyDelegateOnMain {
             $0.delegate?.webViewController($0, didUpdateURL: webView.url)
@@ -3974,6 +4091,13 @@ extension WebViewController: WKUIDelegate {
 
         // Plain target=_blank links keep the old new-tab behavior.
         if !looksLikeAuthPopup, let url {
+            if AppSettings.youtubeNativePlayerEnabled,
+               YouTubeDarkMode.isYouTube(webView.url),
+               let videoId = YouTubeStreamResolver.videoId(from: url),
+               videoId != YouTubeStreamResolver.videoId(from: webView.url) {
+                beginYouTubeLinkPlayback(videoId: videoId, fallbackURL: url)
+                return nil
+            }
             if let unwrapped = Self.urlByUnwrappingSafariEscapeScheme(url) {
                 load(url: unwrapped)
             } else {
@@ -4232,6 +4356,68 @@ extension WebViewController: WKUIDelegate {
         } else {
             Toast.show("Already in Watch Later", from: self)
         }
+    }
+
+    /// PiP opened the built-in player: keep that video in this Space's Watch Later.
+    private func saveBuiltInPlayerVideoToWatchLater() {
+        guard !isIncognito else { return }
+        guard let playback = CustomPipController.shared.cacheablePlayback else { return }
+        guard let pageURL = watchLaterURLForBuiltInPlayer() else { return }
+        let containerID = browsingContainerID ?? ContainerScope.resolveContainerID(nil)
+        let existing = WatchLaterStore.shared.items(containerID: containerID)
+            .first { $0.urlString == pageURL.absoluteString }
+        if existing?.hasVideoFile == true || existing?.isCaching == true { return }
+
+        let item: WatchLaterItem
+        if let existing {
+            item = existing
+        } else if let added = WatchLaterStore.shared.add(
+            title: playback.title,
+            url: pageURL,
+            containerID: containerID
+        ) {
+            item = added
+        } else {
+            return
+        }
+
+        WatchLaterStore.shared.markCaching(id: item.id, hasVideo: true)
+        Toast.show("Saving to Watch Later", from: self)
+        let itemID = item.id
+        captureSnapshot { image in
+            guard let image, let data = image.jpegData(compressionQuality: 0.72) else { return }
+            let name = "\(itemID.uuidString).jpg"
+            let dest = WatchLaterStore.fileURL(named: name, containerID: containerID)
+            do {
+                try data.write(to: dest, options: .atomic)
+                WatchLaterStore.shared.markPreviewSaved(id: itemID, fileName: name)
+            } catch {}
+        }
+        if let webView {
+            preparePageImagesForOfflineArchive(in: webView) { [weak self] in
+                self?.writeWatchLaterWebArchive(from: webView, itemID: itemID, containerID: containerID)
+            }
+        }
+        downloadWatchLaterStream(
+            playback.url,
+            headers: playback.headers,
+            itemID: itemID,
+            containerID: containerID
+        )
+    }
+
+    private func watchLaterURLForBuiltInPlayer() -> URL? {
+        if YouTubeDarkMode.isYouTube(webView?.url),
+           let videoId = youtubeNativeLastVideoId,
+           videoId.count >= 6,
+           let watch = URL(string: "https://www.youtube.com/watch?v=\(videoId)") {
+            return watch
+        }
+        guard let url = webView?.url else { return nil }
+        let scheme = (url.scheme ?? "").lowercased()
+        guard scheme == "http" || scheme == "https" else { return nil }
+        if url.absoluteString.hasPrefix("about:") { return nil }
+        return url
     }
 
     /// Saves a page snapshot for Watch Later (text/images). May also keep playable media when policy allows.
@@ -4789,6 +4975,48 @@ function apply(root) {
 return apply(document);
 """#
 
+    private func downloadWatchLaterStream(
+        _ url: URL,
+        headers: [String: String],
+        itemID: UUID,
+        containerID: UUID
+    ) {
+        let fileName = "\(itemID.uuidString).mp4"
+        let dest = WatchLaterStore.fileURL(named: fileName, containerID: containerID)
+        var request = URLRequest(url: url)
+        var requestHeaders = headers
+        if requestHeaders["User-Agent"] == nil {
+            requestHeaders["User-Agent"] = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        }
+        if requestHeaders["Accept"] == nil {
+            requestHeaders["Accept"] = "*/*"
+        }
+        requestHeaders.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+        URLSession.shared.downloadTask(with: request) { temp, response, error in
+            let http = response as? HTTPURLResponse
+            let ok = error == nil && http.map { (200..<300).contains($0.statusCode) } == true
+            DispatchQueue.main.async {
+                guard ok, let temp else {
+                    WatchLaterStore.shared.markCacheFailed(id: itemID)
+                    return
+                }
+                try? FileManager.default.removeItem(at: dest)
+                do {
+                    try FileManager.default.moveItem(at: temp, to: dest)
+                    let size = ((try? FileManager.default.attributesOfItem(atPath: dest.path))?[.size] as? NSNumber)?.int64Value ?? 0
+                    if size < 64_768 || !Self.fileLooksLikePlayableVideo(dest) {
+                        try? FileManager.default.removeItem(at: dest)
+                        WatchLaterStore.shared.markCacheFailed(id: itemID)
+                        return
+                    }
+                    WatchLaterStore.shared.markVideoSaved(id: itemID, fileName: fileName)
+                } catch {
+                    WatchLaterStore.shared.markCacheFailed(id: itemID)
+                }
+            }
+        }.resume()
+    }
+
     private func downloadWatchLaterVideo(_ candidate: PageMediaCandidate, itemID: UUID, containerID: UUID) {
         let fileName = "\(itemID.uuidString).mp4"
         let dest = WatchLaterStore.fileURL(named: fileName, containerID: containerID)
@@ -4885,6 +5113,14 @@ return apply(document);
             }
             DispatchQueue.main.async { begin(matched) }
         }
+    }
+
+    private static func fileLooksLikePlayableVideo(_ url: URL) -> Bool {
+        if fileLooksLikePlayableMP4(url) { return true }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        let prefix = handle.readData(ofLength: 4)
+        return prefix.starts(with: [0x1A, 0x45, 0xDF, 0xA3])
     }
 
     private static func fileLooksLikePlayableMP4(_ url: URL) -> Bool {
