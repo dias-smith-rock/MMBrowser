@@ -128,6 +128,12 @@ final class PremiumStore {
             }
         }
 
+        #if DEBUG
+        if Self.isDebugPremiumForced {
+            active = true
+        }
+        #endif
+
         let changed = active != isPremiumActive
             || bestProduct != activeProductID
             || bestExpiry != expirationDate
@@ -219,6 +225,20 @@ final class PremiumStore {
         @unknown default: return period.value
         }
     }
+
+    #if DEBUG
+    private static let debugForceKey = "premium.debug.forceActive"
+
+    /// Debug builds only. When on, Premium stays active even without a StoreKit purchase.
+    static var isDebugPremiumForced: Bool {
+        UserDefaults.standard.bool(forKey: debugForceKey)
+    }
+
+    func setDebugForcePremium(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: Self.debugForceKey)
+        Task { await refreshEntitlements() }
+    }
+    #endif
 
     private func persistCache() {
         let defaults = UserDefaults.standard

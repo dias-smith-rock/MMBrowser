@@ -12,6 +12,9 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case spaces
         case support
         case about
+        #if DEBUG
+        case debug
+        #endif
     }
 
     private enum FeatureRow: Int, CaseIterable {
@@ -117,6 +120,9 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case .spaces: return SpacesRow.allCases.count
         case .support: return SupportRow.allCases.count
         case .about: return AboutRow.allCases.count
+        #if DEBUG
+        case .debug: return 1
+        #endif
         }
     }
 
@@ -129,12 +135,26 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case .spaces: return "Spaces".l10n
         case .support: return "Support".l10n
         case .about: return "About".l10n
+        #if DEBUG
+        case .debug: return "Debug".l10n
+        #endif
         }
     }
 
-    func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? { nil }
+    func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        #if DEBUG
+        if Section(rawValue: section) == .debug {
+            return "Turns on Premium in this debug build without an App Store purchase."
+        }
+        #endif
+        return nil
+    }
 
     func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
+        BrowserTheme.styleSectionHeaderFooter(view)
+    }
+
+    func tableView(_ tableView: UITableView, willDisplayFooterView view: UIView, forSection section: Int) {
         BrowserTheme.styleSectionHeaderFooter(view)
     }
 
@@ -220,6 +240,10 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
             case .terms:
                 return hubCell(tableView, title: "Terms of Use".l10n, detail: nil, symbol: "doc.text")
             }
+        #if DEBUG
+        case .debug:
+            return debugPremiumCell(tableView)
+        #endif
         }
     }
 
@@ -305,6 +329,10 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
             case .terms:
                 openLegalURL(Legal.terms)
             }
+        #if DEBUG
+        case .debug:
+            break
+        #endif
         }
     }
 
@@ -332,6 +360,29 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         cell.imageView?.tintColor = BrowserTheme.chromeBlue
         return cell
     }
+
+    #if DEBUG
+    private func debugPremiumCell(_ tableView: UITableView) -> UITableViewCell {
+        let cell = hubCell(
+            tableView,
+            title: "Unlock VIP".l10n,
+            detail: "Debug only".l10n,
+            symbol: "crown.fill",
+            disclosure: false
+        )
+        let toggle = UISwitch()
+        toggle.isOn = PremiumStore.isDebugPremiumForced
+        toggle.onTintColor = BrowserTheme.chromeBlue
+        toggle.addTarget(self, action: #selector(debugPremiumChanged(_:)), for: .valueChanged)
+        cell.accessoryView = toggle
+        cell.selectionStyle = .none
+        return cell
+    }
+
+    @objc private func debugPremiumChanged(_ sender: UISwitch) {
+        PremiumStore.shared.setDebugForcePremium(sender.isOn)
+    }
+    #endif
 
     private var privacySummary: String {
         var parts: [String] = []

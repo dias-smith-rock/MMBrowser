@@ -59,7 +59,8 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 | --- | --- |
 | **Unlimited Spaces** | Remove the free 3-Space limit. |
 | **Space Lock** | Per-Space PIN/pattern protection (see above). |
-| **Paywall / trial** | Premium paywall with Yearly / Monthly subscriptions (optional free trial) and Lifetime one-time purchase (`xbrowser.lifetime`); restore purchases; optional cold-start present. | |
+| **Paywall / trial** | Premium paywall with Yearly / Monthly subscriptions (optional free trial) and Lifetime one-time purchase (`xbrowser.lifetime`); restore purchases; optional cold-start present. |
+| **Debug VIP switch** | Debug builds only. A switch at the bottom of Settings forces Premium on without an App Store purchase. |
 
 ---
 
