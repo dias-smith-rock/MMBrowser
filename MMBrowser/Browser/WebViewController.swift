@@ -1797,20 +1797,39 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
               if (r.width < 64 || r.height < 48) return 0;
               return r.width * r.height;
             }
+            function visibleIntersection(v) {
+              try {
+                var r = v.getBoundingClientRect();
+                var vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+                var iw = Math.min(r.right, vw) - Math.max(r.left, 0);
+                var ih = Math.min(r.bottom, vh) - Math.max(r.top, 0);
+                if (iw < 1 || ih < 1) return 0;
+                return iw * ih;
+              } catch (e) { return 0; }
+            }
             function contentVideoCount(vids) {
-              var areas = [];
+              var items = [];
               var limit = Math.min(vids.length, 80);
               for (var i = 0; i < limit; i++) {
-                var area = shownVideoArea(vids[i]);
-                if (area) areas.push(area);
+                var layout = shownVideoArea(vids[i]);
+                if (!layout) continue;
+                items.push({ layout: layout, visible: visibleIntersection(vids[i]) });
               }
-              if (!areas.length) return 0;
-              var maxA = 0;
-              for (var j = 0; j < areas.length; j++) if (areas[j] > maxA) maxA = areas[j];
-              var floor = maxA * 0.45;
-              var n = 0;
-              for (var k = 0; k < areas.length; k++) if (areas[k] >= floor) n++;
-              return n;
+              if (!items.length) return 0;
+              var maxLayout = 0;
+              for (var j = 0; j < items.length; j++) if (items[j].layout > maxLayout) maxLayout = items[j].layout;
+              var floor = maxLayout * 0.45;
+              var large = [];
+              for (var k = 0; k < items.length; k++) if (items[k].layout >= floor) large.push(items[k]);
+              if (large.length <= 1) return large.length;
+              // X's video stream mounts the previous and next clips at full size, off screen.
+              var maxVis = 0;
+              for (var a = 0; a < large.length; a++) if (large[a].visible > maxVis) maxVis = large[a].visible;
+              if (maxVis < 48 * 64) return large.length;
+              var visFloor = maxVis * 0.45;
+              var onScreen = 0;
+              for (var b = 0; b < large.length; b++) if (large[b].visible >= visFloor) onScreen++;
+              return onScreen > 0 ? onScreen : large.length;
             }
             var vids = walk(document, []);
             var contentCount = contentVideoCount(vids);
