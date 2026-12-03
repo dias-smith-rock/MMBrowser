@@ -92,7 +92,8 @@ final class CustomPipController: NSObject {
             && XSiteProbe.isXHost(web.webView?.url?.host?.lowercased() ?? "")
         guard AppSettings.pictureInPictureEnabled || allowWithoutPipSetting else { return false }
         guard let candidate = web.pipStreamCandidate else { return false }
-        guard PageMediaProbe.isMuxedContainerURL(candidate.url) else {
+        let xPlaylist = PageMediaProbe.isPlayableXPlaylist(candidate.url)
+        guard PageMediaProbe.isMuxedContainerURL(candidate.url) || xPlaylist else {
             PipProbe.log("customPip.skip", [
                 "why": "notMuxed",
                 "stream": candidate.url.absoluteString
@@ -339,6 +340,10 @@ final class CustomPipController: NSObject {
 
     private func startPlayer(url: URL, headers: [String: String], hostView: UIView) {
         guard XHLSPlayablePlaylist.shouldRewrite(url) else {
+            guard PageMediaProbe.isMuxedContainerURL(url) else {
+                self.abortUnlessCombined(reason: "notCombined")
+                return
+            }
             startPlayerNow(url: url, headers: headers, hostView: hostView)
             return
         }
@@ -354,17 +359,27 @@ final class CustomPipController: NSObject {
                     }
                     return
                 }
+                guard let rewritten else {
+                    self.abortUnlessCombined(reason: "notCombined")
+                    return
+                }
                 self.rewrittenPlaylistURL = rewritten
                 var playHeaders = headers
                 if playHeaders["User-Agent"] == nil {
                     playHeaders["User-Agent"] = XHLSPlayablePlaylist.userAgent
                 }
-                self.startPlayerNow(
-                    url: rewritten ?? url,
-                    headers: playHeaders,
-                    hostView: hostView
-                )
+                self.startPlayerNow(url: rewritten, headers: playHeaders, hostView: hostView)
             }
+        }
+    }
+
+    /// Split or unconfirmed streams stay out of the built-in player. The caller opens system PiP.
+    private func abortUnlessCombined(reason: String) {
+        PipProbe.log("customPip.skip", ["why": reason, "stream": streamURL?.absoluteString ?? ""])
+        let waiting = pendingStartCompletion != nil && !didReportStartResult
+        reportStartResult(false, reason: reason)
+        if mode != .idle || waiting {
+            stop(reason: reason)
         }
     }
 
@@ -1168,7 +1183,8 @@ private enum XHLSPlayablePlaylist {
     /// `/pl/mp4a/<bitrate>/file.m3u8` → `/pl/file.m3u8`.
     private static func masterSibling(of url: URL) -> URL? {
         let parts = url.path.split(separator: "/").map(String.init)
-        guard let idx = parts.firstIndex(where: { $0.lowercased() == "mp4a" }),
+        let markers = ["mp4a", "avc1", "hvc1", "hev1", "vp09", "av01"]
+        guard let idx = parts.firstIndex(where: { markers.contains($0.lowercased()) }),
               idx + 1 < parts.count - 1 else { return nil }
         var kept = parts
         kept.removeSubrange(idx...idx + 1)
@@ -1207,8 +1223,8 @@ private enum XHLSPlayablePlaylist {
         }
         guard lines.contains(where: { $0.hasPrefix("#EXT-X-STREAM-INF:") }) else { return nil }
         var output: [String] = []
-        var droppedAudio = false
         var keptVideo = false
+        var hasAudio = false
         var index = 0
         while index < lines.count {
             let line = lines[index]
@@ -1226,24 +1242,36 @@ private enum XHLSPlayablePlaylist {
                 }
                 let absolute = absolutize(lines[next], base: base)
                 if isAudioOnlyVariant(inf: line, uri: absolute) {
-                    droppedAudio = true
+                    // Leave the separate audio rendition out so AVPlayer does not stay on it.
                 } else {
                     output.append(line)
                     output.append(absolute)
                     keptVideo = true
+                    if variantCarriesAudio(inf: line) { hasAudio = true }
                 }
                 index = next + 1
                 continue
             }
             if line.hasPrefix("#EXT-X-MEDIA:") {
-                output.append(rewriteMediaURI(line, base: base))
+                let rewritten = rewriteMediaURI(line, base: base)
+                output.append(rewritten)
+                if rewritten.uppercased().contains("TYPE=AUDIO") { hasAudio = true }
             } else {
                 output.append(line)
             }
             index += 1
         }
-        guard droppedAudio, keptVideo else { return nil }
+        guard keptVideo, hasAudio else { return nil }
         return output.joined(separator: "\n") + "\n"
+    }
+
+    /// A video variant whose CODECS already include an audio codec is a combined rendition.
+    private static func variantCarriesAudio(inf: String) -> Bool {
+        guard let codecs = attribute(inf, named: "CODECS")?.lowercased() else { return false }
+        let videoMarkers = ["avc1", "hvc1", "hev1", "vp09", "vp9", "av01", "dvh1"]
+        guard videoMarkers.contains(where: { codecs.contains($0) }) else { return false }
+        let audioMarkers = ["mp4a", "opus", "ac-3", "ec-3"]
+        return audioMarkers.contains(where: { codecs.contains($0) })
     }
 
     private static func isAudioOnlyVariant(inf: String, uri: String) -> Bool {

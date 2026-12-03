@@ -256,6 +256,13 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         return false
     }
 
+    /// Facebook video pages. Messenger stays on system PiP.
+    static func isFacebookHost(_ url: URL?) -> Bool {
+        guard let host = url?.host?.lowercased() else { return false }
+        if host == "fb.com" || host == "fb.watch" || host.hasSuffix(".fb.com") { return true }
+        return host.contains("facebook.com")
+    }
+
     private(set) var webView: WKWebView?
     private let isIncognito: Bool
     /// Persistent store for normal tabs; ignored when `isIncognito` (uses non-persistent).
@@ -310,7 +317,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
 
     /// Muxed audio+video file for the floating player. Split HLS is left to system PiP.
     var pipStreamCandidate: PageMediaCandidate? {
-        pageMediaProbe.bestMuxedCandidate
+        pageMediaProbe.bestFloatingCandidate
     }
     private var httpsFallbackAttempted = false
     /// One-shot bypass after the user chooses Continue on a dangerous-site warning.
@@ -383,6 +390,8 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     /// YouTube native player: in-flight resolve + last handed-off video id (dedupe).
     private var youtubeNativeResolveTask: Task<Void, Never>?
     private var youtubeNativeLastVideoId: String?
+    /// Permalink for the Facebook Reel currently handed to the built-in player.
+    private var facebookReelWatchURL: URL?
     private var youtubeNativeResolveInFlightId: String?
     /// X/Twitter native player: last handed-off status id + delayed probe retries.
     private var xNativeLastStatusId: String?
@@ -1221,7 +1230,103 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func captureSnapshot(completion: @escaping (UIImage?) -> Void) {
-        webView?.takeSnapshot(with: nil) { image, _ in completion(image) }
+        guard let webView, webView.window != nil, webView.bounds.width > 1, webView.bounds.height > 1 else {
+            completion(nil)
+            return
+        }
+        // Full-pixel snapshots fail or come back blank on device. Ask for point width.
+        let config = WKSnapshotConfiguration()
+        config.snapshotWidth = NSNumber(value: Double(min(webView.bounds.width, 420)))
+        let playing = indicatesPlayingMedia
+        webView.takeSnapshot(with: config) { [weak self] image, _ in
+            let usable = image.flatMap { TabSnapshotStore.isMostlyBlank($0) ? nil : $0 }
+            completion(usable)
+            // A device snapshot misses the video compositor, so a playing page looks blank.
+            guard let self, usable == nil || playing else { return }
+            self.captureVisibleVideoStill { still in
+                if let still { completion(still) }
+            }
+        }
+    }
+
+    /// Current frame of a large on-screen video. Cross-origin players (YouTube) fall back to a poster or thumbnail.
+    private func captureVisibleVideoStill(completion: @escaping (UIImage?) -> Void) {
+        guard let webView else {
+            completion(nil)
+            return
+        }
+        webView.evaluateJavaScript(Self.videoStillJS) { [weak webView] result, _ in
+            let token = result as? String
+            if let token, token.hasPrefix("data:image"), let image = Self.image(fromDataURL: token) {
+                completion(image)
+                return
+            }
+            if let token, token.hasPrefix("http"), let url = URL(string: token) {
+                Self.loadRemoteImage(url, completion: completion)
+                return
+            }
+            if let page = webView?.url,
+               let videoID = YouTubeStreamResolver.videoId(from: page),
+               let url = URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg") {
+                Self.loadRemoteImage(url, completion: completion)
+                return
+            }
+            completion(nil)
+        }
+    }
+
+    private static let videoStillJS = """
+    (function() {
+      function collect(root, out, depth) {
+        if (!root || !root.querySelectorAll || depth > 4) return;
+        root.querySelectorAll('video').forEach(function(video) { out.push(video); });
+        ['ytd-player', '#movie_player', '.html5-video-player', '[data-testid="videoPlayer"]'].forEach(function(sel) {
+          root.querySelectorAll(sel).forEach(function(host) {
+            if (host.shadowRoot) collect(host.shadowRoot, out, depth + 1);
+          });
+        });
+      }
+      var found = [];
+      collect(document, found, 0);
+      var best = null;
+      var bestArea = 0;
+      for (var i = 0; i < found.length; i++) {
+        var video = found[i];
+        var rect = video.getBoundingClientRect();
+        var area = Math.max(0, rect.width) * Math.max(0, rect.height);
+        if (video.videoWidth > 2 && area > bestArea) {
+          bestArea = area;
+          best = video;
+        }
+      }
+      var viewport = Math.max(1, window.innerWidth * window.innerHeight);
+      if (!best || bestArea < viewport * 0.35) return null;
+      try {
+        var width = Math.min(best.videoWidth, 480);
+        var height = Math.max(1, Math.round(best.videoHeight * (width / best.videoWidth)));
+        var canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').drawImage(best, 0, 0, width, height);
+        return canvas.toDataURL('image/jpeg', 0.72);
+      } catch (error) {
+        return best.poster || null;
+      }
+    })()
+    """
+
+    private static func image(fromDataURL string: String) -> UIImage? {
+        guard let comma = string.firstIndex(of: ",") else { return nil }
+        let payload = String(string[string.index(after: comma)...])
+        guard let data = Data(base64Encoded: payload) else { return nil }
+        return UIImage(data: data)
+    }
+
+    private static func loadRemoteImage(_ url: URL, completion: @escaping (UIImage?) -> Void) {
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            let image = data.flatMap(UIImage.init(data:))
+            DispatchQueue.main.async { completion(image) }
+        }.resume()
     }
 
     func openReaderMode() {
@@ -2279,7 +2384,9 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             Toast.show("This page has more than one video. Open the video, then tap again.", from: self)
             return
         }
-        if viewportLocked, !viewportStream {
+        // X's <video> is usually a blob. Missing a direct file is not a reason to
+        // skip the built-in player; the stream is discovered separately.
+        if viewportLocked, !viewportStream, !XSiteProbe.isXPage(webView?.url) {
             system()
             return
         }
@@ -2305,10 +2412,25 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             }
             return
         }
-        // Reel feeds keep several <video> elements. A pooled CDN URL is often a
-        // neighbor, so PiP the element that is actually on screen.
+        // Reels keep several clips loaded. Use the built-in player only for a combined
+        // file that belongs to the reel on screen; anything else stays on system PiP.
         if Self.isMetaSocialHost(webView?.url) {
-            system()
+            guard viewportLocked, Self.isFacebookHost(webView?.url) else {
+                system()
+                return
+            }
+            attemptFacebookReelBuiltInPlayback { [weak self] used in
+                guard let self else {
+                    completion?(used)
+                    return
+                }
+                if used {
+                    self.saveBuiltInPlayerVideoToWatchLater()
+                    completion?(true)
+                    return
+                }
+                system()
+            }
             return
         }
         if pipStreamCandidate != nil,
@@ -2486,14 +2608,21 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             var m, s = String(text || '');
             while ((m = re.exec(s))) if (!seen[m[1]]) { seen[m[1]] = 1; ids.push(m[1]); }
           }
-          add(v.poster || (v.getAttribute && v.getAttribute('poster')) || '');
-          if (!ids.length) {
-            var node = tweetRoot(v) || v;
+          function addNode(node) {
+            if (!node || node.nodeType !== 1) return;
+            add(node.getAttribute && (node.getAttribute('poster') || node.getAttribute('style') || ''));
+            try { add(window.getComputedStyle(node).backgroundImage); } catch (e) {}
             try {
-              var imgs = node.querySelectorAll ? node.querySelectorAll('img[src*="ext_tw_video"], img[src*="amplify_video"], img[src*="tweet_video"]') : [];
-              var n = Math.min(imgs.length, 4);
+              var imgs = node.querySelectorAll ? node.querySelectorAll('img') : [];
+              var n = Math.min(imgs.length, 6);
               for (var i = 0; i < n; i++) add(imgs[i].currentSrc || imgs[i].src || '');
-            } catch (e) {}
+            } catch (e2) {}
+          }
+          addNode(v);
+          var node = v.parentElement;
+          for (var d = 0; d < 6 && node && node !== document.body && !ids.length; d++) {
+            addNode(node);
+            node = node.parentElement;
           }
           return ids;
         }
@@ -2577,6 +2706,174 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
       }
     })();
     """
+
+    /// Pulls a combined audio+video file for the on-screen Reel. Returns false when none is found.
+    private func attemptFacebookReelBuiltInPlayback(completion: @escaping (Bool) -> Void) {
+        guard let webView else {
+            completion(false)
+            return
+        }
+        webView.evaluateJavaScript(Self.facebookReelMuxedSourceJS) { [weak self] result, _ in
+            DispatchQueue.main.async {
+                guard let self else {
+                    completion(false)
+                    return
+                }
+                let body = result as? [String: Any]
+                let videoID = (body?["videoID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let rawURLs = (body?["urls"] as? [String])
+                    ?? (body?["urls"] as? [Any])?.compactMap { $0 as? String }
+                    ?? []
+                let stream = rawURLs
+                    .map { $0.replacingOccurrences(of: "\\/", with: "/") }
+                    .compactMap { URL(string: $0) }
+                    .first { PageMediaProbe.isCombinedPlaybackFile($0) }
+                guard videoID.count >= 6, let stream else {
+                    completion(false)
+                    return
+                }
+                let page = URL(string: "https://www.facebook.com/reel/\(videoID)")
+                self.facebookReelWatchURL = page
+                self.startFacebookMuxedPlayback(
+                    url: stream,
+                    pageURL: page?.absoluteString ?? webView.url?.absoluteString,
+                    completion: completion
+                )
+            }
+        }
+    }
+
+    private func startFacebookMuxedPlayback(
+        url: URL,
+        pageURL: String?,
+        completion: @escaping (Bool) -> Void
+    ) {
+        guard let hostView = parent?.view ?? view.window else {
+            completion(false)
+            return
+        }
+        let headers = DownloadManager.defaultExtraHeaders(for: url, pageURL: pageURL)
+        let begin: ([HTTPCookie]) -> Void = { [weak self] cookies in
+            guard let self else {
+                completion(false)
+                return
+            }
+            var allHeaders = headers
+            if !cookies.isEmpty {
+                for (key, value) in HTTPCookie.requestHeaderFields(with: cookies) {
+                    allHeaders[key] = value
+                }
+            }
+            let title = self.webView?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let started = CustomPipController.shared.startResolvedStream(
+                url: url,
+                title: (title?.isEmpty == false ? title : nil) ?? "Video",
+                headers: allHeaders,
+                web: self,
+                hostView: hostView,
+                completion: completion
+            )
+            if !started {
+                self.facebookReelWatchURL = nil
+                if AppSettings.pictureInPictureEnabled || AppSettings.youtubeNativePlayerEnabled {
+                    completion(false)
+                }
+            }
+        }
+        if let store = webView?.configuration.websiteDataStore.httpCookieStore {
+            store.getAllCookies { all in
+                let matched = DownloadManager.cookies(for: url, from: all, pageURL: pageURL)
+                DispatchQueue.main.async { begin(matched) }
+            }
+        } else {
+            begin([])
+        }
+    }
+
+    /// Reads progressive Reel URLs that sit next to the on-screen video id. Split DASH pieces are ignored.
+    private static let facebookReelMuxedSourceJS = #"""
+    (function(){
+      function marked() {
+        try {
+          var nodes = document.querySelectorAll('video[data-mm-viewport-pip="1"]');
+          if (nodes && nodes.length) return nodes[0];
+        } catch (e) {}
+        return null;
+      }
+      function idIn(text) {
+        var s = String(text || '');
+        var m = s.match(/\/reel\/(\d{6,})/) || s.match(/\/videos\/(\d{6,})/) || s.match(/[?&]v=(\d{6,})/);
+        return m ? m[1] : null;
+      }
+      var video = marked();
+      var id = null;
+      var node = video;
+      for (var d = 0; d < 12 && node && !id; d++) {
+        try {
+          var links = node.querySelectorAll ? node.querySelectorAll('a[href*="/reel/"], a[href*="/videos/"]') : [];
+          var n = Math.min(links.length, 8);
+          for (var i = 0; i < n && !id; i++) id = idIn(links[i].href);
+        } catch (e) {}
+        node = node && node.parentElement;
+      }
+      if (!id) id = idIn(location.href);
+      if (!id) return { videoID: null, urls: [] };
+      function decode(s) {
+        return String(s || '')
+          .replace(/\\u0026/gi, '&')
+          .replace(/\\u003d/gi, '=')
+          .replace(/\\u0025/gi, '%')
+          .replace(/\\\//g, '/')
+          .replace(/&amp;/g, '&');
+      }
+      var urls = [];
+      var seen = {};
+      var keys = ['browser_native_hd_url', 'playable_url_quality_hd', 'browser_native_sd_url', 'playable_url'];
+      function push(raw) {
+        var u = decode(raw);
+        if (!u || seen[u] || urls.length >= 4) return;
+        var lower = u.toLowerCase();
+        if (lower.indexOf('http') !== 0) return;
+        if (lower.indexOf('bytestart=') !== -1 || lower.indexOf('byteend=') !== -1) return;
+        if (lower.indexOf('.m3u8') !== -1 || lower.indexOf('.m4s') !== -1) return;
+        if (lower.indexOf('mime=audio') !== -1 || lower.indexOf('mime%3daudio') !== -1) return;
+        if (lower.indexOf('.mp4') === -1 && lower.indexOf('.webm') === -1 && lower.indexOf('.mov') === -1) return;
+        seen[u] = 1;
+        urls.push(u);
+      }
+      function scan(text) {
+        if (!text || text.indexOf(id) === -1) return;
+        var from = 0;
+        for (var guard = 0; guard < 4 && urls.length < 4; guard++) {
+          var at = text.indexOf(id, from);
+          if (at < 0) break;
+          var sliceEnd = Math.min(text.length, at + 12000);
+          var ahead = text.slice(at + id.length, sliceEnd);
+          var otherRe = new RegExp('"video_id"\\s*:\\s*"(?!' + id + ')\\d{6,}"');
+          var other = ahead.search(otherRe);
+          if (other >= 0) sliceEnd = at + id.length + other;
+          var slice = text.slice(at, sliceEnd);
+          for (var k = 0; k < keys.length; k++) {
+            var re = new RegExp('"' + keys[k] + '"\\s*:\\s*"([^"]+)"', 'g');
+            var m;
+            while ((m = re.exec(slice))) push(m[1]);
+          }
+          from = at + id.length;
+        }
+      }
+      try {
+        var scripts = document.scripts || [];
+        var limit = Math.min(scripts.length, 60);
+        for (var s = 0; s < limit; s++) scan(scripts[s].textContent || '');
+      } catch (e2) {}
+      node = video;
+      for (var up = 0; up < 8 && node && urls.length === 0; up++) {
+        try { scan(node.innerHTML || ''); } catch (e3) {}
+        node = node.parentElement;
+      }
+      return { videoID: id, urls: urls };
+    })();
+    """#
 
     /// System PiP for a video already marked by the viewport scan. Skips the bridge probe.
     private func enterMarkedViewportPictureInPicture(
@@ -4472,6 +4769,9 @@ extension WebViewController: WKUIDelegate {
            videoId.count >= 6,
            let watch = URL(string: "https://www.youtube.com/watch?v=\(videoId)") {
             return watch
+        }
+        if Self.isFacebookHost(webView?.url), let facebookReelWatchURL {
+            return facebookReelWatchURL
         }
         guard let url = webView?.url else { return nil }
         let scheme = (url.scheme ?? "").lowercased()

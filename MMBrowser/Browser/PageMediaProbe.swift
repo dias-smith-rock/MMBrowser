@@ -339,6 +339,58 @@ final class PageMediaProbe {
         return false
     }
 
+    /// One file that actually carries both audio and video. Byte-range DASH pieces and audio-only files do not.
+    static func isCombinedPlaybackFile(_ url: URL) -> Bool {
+        guard isMuxedContainerURL(url) else { return false }
+        let full = url.absoluteString.lowercased()
+        if full.contains("bytestart=") || full.contains("byteend=") { return false }
+        if full.contains("mime=audio") || full.contains("mime%3daudio") { return false }
+        if full.contains("codecs=opus") && !full.contains("avc") && !full.contains("hvc") && !full.contains("vp9") {
+            return false
+        }
+        return true
+    }
+
+    /// Progressive file when one exists; otherwise an X master playlist the floating player can rewrite.
+    var bestFloatingCandidate: PageMediaCandidate? {
+        if let muxed = bestMuxedCandidate { return muxed }
+        return playbackCandidates
+            .filter {
+                Self.isPlayableXPlaylist($0.url)
+                    && matchesVisibleMedia($0.url)
+                    && !Self.isJunkOfflineURL($0.url)
+            }
+            .sorted { lhs, rhs in
+                let lhsRank = Self.xPlaylistPreference(lhs.url)
+                let rhsRank = Self.xPlaylistPreference(rhs.url)
+                if lhsRank != rhsRank { return lhsRank > rhsRank }
+                if lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
+                return lhs.discoveredAt > rhs.discoveredAt
+            }
+            .first
+    }
+
+    /// Twimg HLS the built-in player can start from: a master, or a variant whose master sibling can be derived.
+    static func isPlayableXPlaylist(_ url: URL) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        guard host.contains("twimg.com") else { return false }
+        let path = url.path.lowercased()
+        let full = url.absoluteString.lowercased()
+        guard path.hasSuffix(".m3u8") || full.contains(".m3u8") else { return false }
+        if path.contains("/pl/mp4a/") || path.contains("/pl/avc1/")
+            || path.contains("/pl/hvc1/") || path.contains("/pl/hev1/") {
+            return true
+        }
+        return isHLSMasterURL(url)
+    }
+
+    private static func xPlaylistPreference(_ url: URL) -> Int {
+        if isHLSMasterURL(url) { return 3 }
+        let path = url.path.lowercased()
+        if path.contains("/pl/avc1/") || path.contains("/pl/hvc1/") || path.contains("/pl/hev1/") { return 2 }
+        return 1
+    }
+
     /// Best single-file audio+video URL for the floating player. Split streams stay out.
     var bestMuxedCandidate: PageMediaCandidate? {
         playbackCandidates
@@ -870,9 +922,25 @@ final class PageMediaProbe {
   function visibleMediaIDs(video) {
     var into = { seen: {}, ids: [] };
     if (!video) return into.ids;
-    collectTwMediaIDs(video.poster || (video.getAttribute && video.getAttribute('poster')) || '', into);
-    if (into.ids.length) return into.ids;
-    collectTwMediaIDs(scopedTweetHTML(video), into);
+    function addNode(node) {
+      if (!node || node.nodeType !== 1) return;
+      collectTwMediaIDs(node.getAttribute && (node.getAttribute('poster') || node.getAttribute('style') || ''), into);
+      try { collectTwMediaIDs(window.getComputedStyle(node).backgroundImage, into); } catch (e) {}
+    }
+    addNode(video);
+    var node = video.parentElement;
+    for (var d = 0; d < 6 && node && node !== document.body && !into.ids.length; d++) {
+      addNode(node);
+      try {
+        var imgs = node.querySelectorAll ? node.querySelectorAll('img') : [];
+        var n = Math.min(imgs.length, 6);
+        for (var i = 0; i < n && !into.ids.length; i++) {
+          collectTwMediaIDs(imgs[i].currentSrc || imgs[i].src || '', into);
+        }
+      } catch (e2) {}
+      node = node.parentElement;
+    }
+    if (!into.ids.length) collectTwMediaIDs(scopedTweetHTML(video), into);
     return into.ids;
   }
 
