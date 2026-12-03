@@ -654,7 +654,7 @@ final class BrowserViewController: UIViewController {
         guard inWindow || hasSecondSpace else { return }
         AppSettings.didShowDefaultBrowserPrompt = true
         let alert = UIAlertController(
-            title: "Open links in X Browser".l10n,
+            title: "把 X Browser 设为默认浏览器".l10n,
             message: "Keep Spaces, blocking, and locks when you tap links from Mail or Messages.",
             preferredStyle: .alert
         )

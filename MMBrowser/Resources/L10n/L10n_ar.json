@@ -118,7 +118,7 @@
   "Second Lock": "القفل الثاني",
   "Choose an unlock method": "اختر طريقة إلغاء القفل",
   "Authentication failed": "فشل المصادقة",
-  "Open links in X Browser": "فتح الروابط في X Browser",
+  "把 X Browser 设为默认浏览器": "اجعل X Browser المتصفح الافتراضي",
   "Make X Browser the default browser": "اجعل X Browser المتصفح الافتراضي",
   "Set X Browser as Default Browser App in Settings": "عيّن X Browser كتطبيق المتصفح الافتراضي في الإعدادات",
   "Browsing data erased": "تم محو بيانات التصفح",

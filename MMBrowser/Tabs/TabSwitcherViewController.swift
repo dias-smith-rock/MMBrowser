@@ -60,6 +60,8 @@ final class TabSwitcherViewController: UIViewController {
     private let spaceLockSubtitle = UILabel()
     /// Keeps the setup/unlock delegate alive while presented.
     private var spaceLockSetupBridge: SpaceLockSetupBridge?
+    /// Scroll the current Space chip into view once layout knows its frame.
+    private var pendingSpacePillScroll = true
 
     init(tabManager: TabManager) {
         self.tabManager = tabManager
@@ -136,10 +138,15 @@ final class TabSwitcherViewController: UIViewController {
         reload()
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        pendingSpacePillScroll = true
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         refreshMediaPlayingIndicators()
-        scrollSelectedSpacePillIntoView(animated: false)
+        scrollPendingSpacePillIntoView(animated: false)
     }
 
     /// Probe live WebViews so speaker badges match current playback (incl. `<audio>` / PiP).
@@ -181,6 +188,7 @@ final class TabSwitcherViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateCollectionHeight()
+        scrollPendingSpacePillIntoView(animated: false)
     }
 
     // MARK: - Top / space pills
@@ -190,6 +198,8 @@ final class TabSwitcherViewController: UIViewController {
 
         spacesScroll.showsHorizontalScrollIndicator = false
         spacesScroll.alwaysBounceHorizontal = true
+        spacesScroll.contentInsetAdjustmentBehavior = .never
+        spacesScroll.clipsToBounds = true
         topBar.addSubview(spacesScroll)
 
         spacesStack.axis = .horizontal
@@ -235,10 +245,10 @@ final class TabSwitcherViewController: UIViewController {
             make.top.bottom.equalToSuperview()
         }
         spacesStack.snp.makeConstraints { make in
-            make.leading.equalToSuperview().offset(14)
-            make.trailing.equalToSuperview().offset(-4)
-            make.centerY.equalToSuperview()
-            make.height.equalTo(36)
+            make.leading.equalTo(spacesScroll.contentLayoutGuide.snp.leading).offset(14)
+            make.trailing.equalTo(spacesScroll.contentLayoutGuide.snp.trailing).offset(-8)
+            make.top.bottom.equalTo(spacesScroll.contentLayoutGuide)
+            make.height.equalTo(spacesScroll.frameLayoutGuide)
         }
     }
 
@@ -618,6 +628,7 @@ final class TabSwitcherViewController: UIViewController {
             pill.accessibilityIdentifier = container.id.uuidString
             spacesStack.addArrangedSubview(pill)
         }
+        pendingSpacePillScroll = true
     }
 
     private func makeSpacePill(
@@ -669,6 +680,8 @@ final class TabSwitcherViewController: UIViewController {
             button.layer.borderColor = UIColor.clear.cgColor
         }
         button.snp.makeConstraints { $0.height.equalTo(36) }
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.setContentHuggingPriority(.required, for: .horizontal)
         return button
     }
 
@@ -1022,16 +1035,37 @@ final class TabSwitcherViewController: UIViewController {
         })
     }
 
-    private func scrollSelectedSpacePillIntoView(animated: Bool) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.view.layoutIfNeeded()
-            guard let pill = self.spacesStack.arrangedSubviews.first(where: {
-                ($0 as? UIView)?.accessibilityIdentifier == self.focusedSpaceID.uuidString
-            }) else { return }
-            let rect = self.spacesScroll.convert(pill.bounds, from: pill).insetBy(dx: -16, dy: 0)
-            self.spacesScroll.scrollRectToVisible(rect, animated: animated)
+    private func scrollPendingSpacePillIntoView(animated: Bool) {
+        guard pendingSpacePillScroll else { return }
+        if scrollSelectedSpacePillIntoView(animated: animated) {
+            pendingSpacePillScroll = false
         }
+    }
+
+    /// Moves the chip strip just enough for the focused Space to sit fully inside the visible area.
+    @discardableResult
+    private func scrollSelectedSpacePillIntoView(animated: Bool) -> Bool {
+        guard spacesScroll.bounds.width > 1 else { return false }
+        guard let pill = spacesStack.arrangedSubviews.first(where: {
+            $0.accessibilityIdentifier == focusedSpaceID.uuidString
+        }), pill.bounds.width > 1 else { return false }
+
+        let frame = pill.convert(pill.bounds, to: spacesScroll)
+        let padding: CGFloat = 8
+        let visibleMin = spacesScroll.contentOffset.x
+        let visibleMax = visibleMin + spacesScroll.bounds.width
+        var offsetX = visibleMin
+        if frame.minX - padding < visibleMin {
+            offsetX = frame.minX - padding
+        } else if frame.maxX + padding > visibleMax {
+            offsetX = visibleMin + (frame.maxX + padding - visibleMax)
+        }
+        let minOffset = -spacesScroll.adjustedContentInset.left
+        let maxOffset = max(minOffset, spacesScroll.contentSize.width - spacesScroll.bounds.width + spacesScroll.adjustedContentInset.right)
+        offsetX = min(max(offsetX, minOffset), maxOffset)
+        guard abs(offsetX - spacesScroll.contentOffset.x) > 0.5 else { return true }
+        spacesScroll.setContentOffset(CGPoint(x: offsetX, y: 0), animated: animated)
+        return true
     }
 
     private func contrastingForeground(on color: UIColor) -> UIColor {

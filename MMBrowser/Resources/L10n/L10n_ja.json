@@ -118,7 +118,7 @@
   "Second Lock": "セカンドロック",
   "Choose an unlock method": "ロック解除方法を選択",
   "Authentication failed": "認証に失敗しました",
-  "Open links in X Browser": "X Browserでリンクを開く",
+  "把 X Browser 设为默认浏览器": "X Browserをデフォルトブラウザにする",
   "Make X Browser the default browser": "X Browserをデフォルトブラウザにする",
   "Set X Browser as Default Browser App in Settings": "設定でX BrowserをデフォルトのブラウザAppに",
   "Browsing data erased": "閲覧データを消去しました",
