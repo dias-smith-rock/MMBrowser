@@ -1645,6 +1645,20 @@ enum MediaPlaybackSupport {
           }
           window.__mmIsVideoInViewport = isVideoInViewport;
 
+          function visibleIntersectionArea(v) {
+            try {
+              var r = v.getBoundingClientRect();
+              var vw = (window.visualViewport && window.visualViewport.width) || window.innerWidth || 0;
+              var vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 0;
+              var ox = (window.visualViewport && window.visualViewport.offsetLeft) || 0;
+              var oy = (window.visualViewport && window.visualViewport.offsetTop) || 0;
+              var iw = Math.min(r.right, ox + vw) - Math.max(r.left, ox);
+              var ih = Math.min(r.bottom, oy + vh) - Math.max(r.top, oy);
+              if (iw < 1 || ih < 1) return 0;
+              return iw * ih;
+            } catch (e) { return 0; }
+          }
+
           function pickVideo() {
             var vids = collectVideos(document, []);
             if (!vids.length) return null;
@@ -1653,7 +1667,9 @@ enum MediaPlaybackSupport {
                 var inPip = isInPiP(v) ? 10000 : 0;
                 var visible = isVideoInViewport(v) ? 3000 : 0;
                 var playing = (!v.paused && !v.ended ? 2000 : 0);
-                return inPip + visible + playing
+                var marked = (v.getAttribute && v.getAttribute('data-mm-viewport-pip') === '1') ? 20000 : 0;
+                return inPip + marked + visible + playing
+                  + Math.min(visibleIntersectionArea(v) / 80, 12000)
                   + ((v.readyState || 0) * 20)
                   + Math.min(v.videoWidth || 0, 800)
                   + (v.currentTime > 0 ? 50 : 0)

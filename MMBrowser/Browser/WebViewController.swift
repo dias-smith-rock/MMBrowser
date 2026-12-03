@@ -2286,6 +2286,12 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             }
             return
         }
+        // Reel feeds keep several <video> elements. A pooled CDN URL is often a
+        // neighbor, so PiP the element that is actually on screen.
+        if Self.isMetaSocialHost(webView?.url) {
+            system()
+            return
+        }
         if pipStreamCandidate != nil,
            let hostView = parent?.view ?? view.window
         {
@@ -2414,6 +2420,41 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
           if (area < 1) return false;
           return (iw * ih) / area >= 0.35;
         }
+        function visibleArea(v) {
+          try {
+            var r = v.getBoundingClientRect();
+            var vw = (window.visualViewport && window.visualViewport.width) || window.innerWidth || 0;
+            var vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 0;
+            var ox = (window.visualViewport && window.visualViewport.offsetLeft) || 0;
+            var oy = (window.visualViewport && window.visualViewport.offsetTop) || 0;
+            var iw = Math.min(r.right, ox + vw) - Math.max(r.left, ox);
+            var ih = Math.min(r.bottom, oy + vh) - Math.max(r.top, oy);
+            if (iw < 1 || ih < 1) return 0;
+            return iw * ih;
+          } catch (e) { return 0; }
+        }
+        function chooseShown(shown) {
+          if (shown.length <= 1) return shown[0] || null;
+          var best = null;
+          var bestArea = 0;
+          var second = 0;
+          for (var i = 0; i < shown.length; i++) {
+            var area = visibleArea(shown[i]);
+            if (!best || area > bestArea) {
+              second = bestArea;
+              bestArea = area;
+              best = shown[i];
+            } else if (area > second) {
+              second = area;
+            }
+          }
+          if (!best) return null;
+          var own = best.getBoundingClientRect();
+          var ownArea = Math.max(1, own.width * own.height);
+          if (bestArea / ownArea < 0.45) return null;
+          if (second > 0 && bestArea < second * 1.8) return null;
+          return best;
+        }
         function tweetRoot(v) {
           try {
             return v.closest('[data-testid="quoteTweet"]') || v.closest('[data-testid="tweet"]') || v.closest('article');
@@ -2488,8 +2529,8 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         var vids = walk(document, [], 0);
         var shown = [];
         for (var i = 0; i < vids.length; i++) if (inViewport(vids[i])) shown.push(vids[i]);
-        if (shown.length !== 1) return { count: shown.length };
-        var v = shown[0];
+        var v = chooseShown(shown);
+        if (!v) return { count: shown.length };
         try { v.setAttribute('data-mm-viewport-pip', '1'); } catch (eSet) {}
         var ids = mediaIDs(v);
         var resources = [];
