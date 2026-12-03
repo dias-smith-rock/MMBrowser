@@ -39,7 +39,7 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 
 | Feature | Description |
 | --- | --- |
-| **Tabs** | Open, switch, and manage tabs (including address-bar swipe between page tabs). Distinct page URLs open as separate tabs even on the same domain; an exact URL already open in the same Space is selected instead (other Spaces keep their own copy). Long-press a tab in the switcher for Move to Space or Open in Space (opens the page in another Space without closing the original). The tab switcher has a Settings button to the right of Add Space. |
+| **Tabs** | Open, switch, and manage tabs (including address-bar swipe between page tabs). Distinct page URLs open as separate tabs even on the same domain; an exact URL already open in the same Space is selected instead (other Spaces keep their own copy). Long-press a tab in the switcher for Move to Space or Open in Space (opens the page in another Space without closing the original). In the tab switcher, Space chips, Add Space, and Settings sit above the bottom bar; the selected chip uses that Space's color, and swiping left or right on the tab list switches Spaces. |
 | **Address bar (search / URL)** | Search with the selected engine or open a URL; supports keyboard shortcut chips (e.g. `https://`, `.com`). Page-load progress follows the address-bar / compact-pill border instead of a full-width bar. |
 | **App Tracking Transparency** | On first launch (while authorization is still undecided), shows the system ATT prompt so the user can allow or deny use of the advertising identifier. |
 | **History suggestions** | Address-bar suggestions from recent visits (deduped by site for autocomplete). |

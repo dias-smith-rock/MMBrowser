@@ -28,6 +28,7 @@ final class TabSwitcherViewController: UIViewController {
     private let spacesStack = UIStackView()
     private let addSpaceButton = UIButton(type: .system)
     private let settingsButton = UIButton(type: .system)
+    private let spaceSwipe = UIPanGestureRecognizer()
     private let bottomBar = UIView()
     private let privateButton = UIButton(type: .system)
     private let doneButton = UIButton(type: .system)
@@ -138,6 +139,7 @@ final class TabSwitcherViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         refreshMediaPlayingIndicators()
+        scrollSelectedSpacePillIntoView(animated: false)
     }
 
     /// Probe live WebViews so speaker badges match current playback (incl. `<audio>` / PiP).
@@ -217,11 +219,6 @@ final class TabSwitcherViewController: UIViewController {
         settingsButton.addTarget(self, action: #selector(settingsTapped), for: .touchUpInside)
         topBar.addSubview(settingsButton)
 
-        topBar.snp.makeConstraints { make in
-            make.top.equalTo(view.safeAreaLayoutGuide.snp.top)
-            make.leading.trailing.equalTo(view.safeAreaLayoutGuide)
-            make.height.equalTo(52)
-        }
         settingsButton.snp.makeConstraints { make in
             make.trailing.equalToSuperview().offset(-14)
             make.centerY.equalToSuperview()
@@ -277,6 +274,7 @@ final class TabSwitcherViewController: UIViewController {
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         collectionView.backgroundColor = .clear
         collectionView.isScrollEnabled = false
+        collectionView.panGestureRecognizer.isEnabled = false
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.dragDelegate = self
@@ -296,10 +294,16 @@ final class TabSwitcherViewController: UIViewController {
 
         configureSpaceLockOverlay()
 
+        spaceSwipe.addTarget(self, action: #selector(handleSpaceSwipe(_:)))
+        spaceSwipe.delegate = self
+        spaceSwipe.maximumNumberOfTouches = 1
+        mainScroll.addGestureRecognizer(spaceSwipe)
+        mainScroll.panGestureRecognizer.require(toFail: spaceSwipe)
+
         mainScroll.snp.makeConstraints { make in
-            make.top.equalTo(topBar.snp.bottom)
+            make.top.equalTo(view.safeAreaLayoutGuide.snp.top)
             make.leading.trailing.equalToSuperview()
-            make.bottom.equalTo(bottomBar.snp.top)
+            make.bottom.equalTo(topBar.snp.top)
         }
         contentStack.snp.makeConstraints { make in
             make.edges.equalToSuperview()
@@ -490,6 +494,12 @@ final class TabSwitcherViewController: UIViewController {
             make.bottom.equalTo(view.safeAreaLayoutGuide.snp.bottom)
             make.height.equalTo(56)
         }
+        // Space chips sit just above the existing bottom bar.
+        topBar.snp.makeConstraints { make in
+            make.leading.trailing.equalTo(view.safeAreaLayoutGuide)
+            make.bottom.equalTo(bottomBar.snp.top)
+            make.height.equalTo(52)
+        }
         privateButton.snp.makeConstraints { make in
             make.leading.equalToSuperview().offset(16)
             make.centerY.equalToSuperview()
@@ -640,15 +650,21 @@ final class TabSwitcherViewController: UIViewController {
         }
         button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
         button.titleLabel?.lineBreakMode = .byTruncatingTail
-        button.tintColor = selected ? BrowserTheme.textPrimary : BrowserTheme.textSecondary
-        button.setTitleColor(selected ? BrowserTheme.textPrimary : BrowserTheme.textSecondary, for: .normal)
-        button.backgroundColor = selected
-            ? BrowserTheme.secondaryCard
-            : BrowserTheme.card.withAlphaComponent(0.55)
         if selected {
-            button.layer.borderWidth = 1.5
-            button.layer.borderColor = color.withAlphaComponent(0.85).cgColor
+            let foreground = contrastingForeground(on: color)
+            button.tintColor = foreground
+            button.setTitleColor(foreground, for: .normal)
+            button.backgroundColor = color
+            button.layer.borderWidth = 0
+            button.layer.borderColor = UIColor.clear.cgColor
+            let dot = locked
+                ? Self.spacePillImage(dotColor: foreground, locked: true, lockTint: foreground)
+                : Self.spaceDotImage(color: foreground)
+            button.setImage(dot, for: .normal)
         } else {
+            button.tintColor = BrowserTheme.textSecondary
+            button.setTitleColor(BrowserTheme.textSecondary, for: .normal)
+            button.backgroundColor = BrowserTheme.card.withAlphaComponent(0.55)
             button.layer.borderWidth = 0
             button.layer.borderColor = UIColor.clear.cgColor
         }
@@ -729,7 +745,7 @@ final class TabSwitcherViewController: UIViewController {
         }.withRenderingMode(.alwaysOriginal)
     }
 
-    private static func spacePillImage(dotColor: UIColor, locked: Bool) -> UIImage {
+    private static func spacePillImage(dotColor: UIColor, locked: Bool, lockTint: UIColor = BrowserTheme.textSecondary) -> UIImage {
         guard locked else { return spaceDotImage(color: dotColor) }
         let diameter: CGFloat = 10
         let lockSize: CGFloat = 11
@@ -742,7 +758,7 @@ final class TabSwitcherViewController: UIViewController {
             let lock = UIImage(
                 systemName: "lock.fill",
                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
-            )?.withTintColor(BrowserTheme.textSecondary, renderingMode: .alwaysOriginal)
+            )?.withTintColor(lockTint, renderingMode: .alwaysOriginal)
             lock?.draw(in: CGRect(
                 x: diameter + gap,
                 y: (size.height - lockSize) / 2,
@@ -925,19 +941,105 @@ final class TabSwitcherViewController: UIViewController {
     @objc private func spacePillTapped(_ sender: UIButton) {
         let containers = tabManager.visibleContainers
         guard containers.indices.contains(sender.tag) else { return }
-        let container = containers[sender.tag]
+        focusSpace(containers[sender.tag], slideForward: nil)
+    }
+
+    /// Horizontal pan on the tab list. Left moves to the next Space, right to the previous.
+    @objc private func handleSpaceSwipe(_ pan: UIPanGestureRecognizer) {
+        guard pan.state == .ended else { return }
+        guard !showingIncognito else { return }
+        let translation = pan.translation(in: mainScroll)
+        let velocity = pan.velocity(in: mainScroll)
+        let raw = abs(velocity.x) > 450 ? velocity.x : translation.x
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let directed = rtl ? -raw : raw
+        if directed < -48 {
+            selectAdjacentSpace(step: 1)
+        } else if directed > 48 {
+            selectAdjacentSpace(step: -1)
+        }
+    }
+
+    private func selectAdjacentSpace(step: Int) {
+        let containers = tabManager.visibleContainers
+        guard let index = containers.firstIndex(where: { $0.id == focusedSpaceID }) else { return }
+        let next = index + step
+        guard containers.indices.contains(next) else {
+            nudgeSpaceContent(direction: step)
+            return
+        }
+        focusSpace(containers[next], slideForward: step > 0)
+    }
+
+    private func focusSpace(_ container: BrowserContainer, slideForward: Bool?) {
         let previousID = focusedSpaceID
         if previousID != container.id {
             SpaceLockStore.revokeUnlock(previousID)
         }
+        let changed = previousID != container.id
         focusedSpaceID = container.id
-        if SpaceLockStore.requiresUnlock(container.id) {
-            // Preview the locked space without switching the live browsing session yet.
-            reload()
-            return
+        let locked = SpaceLockStore.requiresUnlock(container.id)
+        if !locked {
+            _ = tabManager.switchToAccount(container.id)
         }
-        _ = tabManager.switchToAccount(container.id)
+        if changed, let slideForward, !locked {
+            animateSpaceChange(forward: slideForward)
+        } else {
+            reload()
+        }
+        scrollSelectedSpacePillIntoView(animated: true)
+    }
+
+    private func animateSpaceChange(forward: Bool) {
+        let snapshot = mainScroll.snapshotView(afterScreenUpdates: false)
         reload()
+        guard let snapshot, mainScroll.bounds.width > 1 else { return }
+        snapshot.frame = mainScroll.frame
+        view.insertSubview(snapshot, aboveSubview: mainScroll)
+        let travel = mainScroll.bounds.width
+        mainScroll.transform = CGAffineTransform(translationX: forward ? travel * 0.22 : -travel * 0.22, y: 0)
+        mainScroll.alpha = 0.35
+        UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            snapshot.transform = CGAffineTransform(translationX: forward ? -travel : travel, y: 0)
+            snapshot.alpha = 0
+            self.mainScroll.transform = .identity
+            self.mainScroll.alpha = 1
+        } completion: { _ in
+            snapshot.removeFromSuperview()
+            self.mainScroll.transform = .identity
+            self.mainScroll.alpha = 1
+        }
+    }
+
+    private func nudgeSpaceContent(direction: Int) {
+        let dx: CGFloat = direction > 0 ? -12 : 12
+        UIView.animate(withDuration: 0.1, animations: {
+            self.mainScroll.transform = CGAffineTransform(translationX: dx, y: 0)
+        }, completion: { _ in
+            UIView.animate(withDuration: 0.16) {
+                self.mainScroll.transform = .identity
+            }
+        })
+    }
+
+    private func scrollSelectedSpacePillIntoView(animated: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.view.layoutIfNeeded()
+            guard let pill = self.spacesStack.arrangedSubviews.first(where: {
+                ($0 as? UIView)?.accessibilityIdentifier == self.focusedSpaceID.uuidString
+            }) else { return }
+            let rect = self.spacesScroll.convert(pill.bounds, from: pill).insetBy(dx: -16, dy: 0)
+            self.spacesScroll.scrollRectToVisible(rect, animated: animated)
+        }
+    }
+
+    private func contrastingForeground(on color: UIColor) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        let resolved = color.resolvedColor(with: traitCollection)
+        guard resolved.getRed(&r, green: &g, blue: &b, alpha: &a) else { return .white }
+        let luminance = 0.299 * r + 0.587 * g + 0.114 * b
+        return luminance > 0.62 ? .black : .white
     }
 
     @objc private func spaceLockOverlayTapped() {
@@ -1193,6 +1295,17 @@ final class TabSwitcherViewController: UIViewController {
         return UIMenu(title: "", children: menus)
     }
 
+}
+
+extension TabSwitcherViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === spaceSwipe, let pan = gestureRecognizer as? UIPanGestureRecognizer else {
+            return true
+        }
+        guard !showingIncognito, !collectionView.hasActiveDrag else { return false }
+        let velocity = pan.velocity(in: mainScroll)
+        return abs(velocity.x) > abs(velocity.y) * 1.35 && abs(velocity.x) > 80
+    }
 }
 
 // MARK: - Collection
