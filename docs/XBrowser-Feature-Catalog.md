@@ -52,6 +52,7 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 | **Downloads** | App-wide shared download list (not per Space); unavailable in Private Browsing. Open from the page tools menu (Downloads shortcut) or the app menu. |
 | **Home ↔ page Back restore** | After leaving a webpage via Home (or Back-to-Home), Back on the home screen can return to that page tab. |
 | **Back history menu** | Long-press the toolbar Back button to open a popup above the address bar listing pages you can go back to; tap a row to jump there. |
+| **Open links in other apps** | A tapped link that uses another app’s address (or Phone, Mail, Messages, or the App Store) stays on the current page and opens that app. If no app can handle it, the page stays put. Automatic deeplinks from ads and embedded frames are ignored. |
 
 ### 1.4 Premium (current membership)
 

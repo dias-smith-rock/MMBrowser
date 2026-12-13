@@ -3727,6 +3727,47 @@ extension WebViewController: WKNavigationDelegate {
             .value
     }
 
+    /// Schemes WKWebView can load. Anything else is another app, Phone, Mail, or the App Store.
+    fileprivate static let embeddedWebSchemes: Set<String> = ["http", "https", "about", "blob", "data", "file"]
+
+    /// Open these even when the page assigns `location` instead of using a normal link.
+    fileprivate static let systemAppSchemes: Set<String> = [
+        "tel", "mailto", "sms", "facetime", "facetime-audio", "maps",
+        "itms", "itms-apps", "itmss", "message", "shortcuts"
+    ]
+
+    fileprivate static func isNonWebScheme(_ url: URL) -> Bool {
+        let scheme = (url.scheme ?? "").lowercased()
+        guard !scheme.isEmpty else { return false }
+        if embeddedWebSchemes.contains(scheme) { return false }
+        if scheme == "javascript" || scheme.hasPrefix("x-safari-") { return false }
+        return true
+    }
+
+    /// User taps always leave the browser. Top-level script navigations do too
+    /// (Open-in-app buttons). Subframe loads stay inside so ads cannot launch apps.
+    fileprivate static func shouldOpenInExternalApp(
+        _ url: URL,
+        navigationType: WKNavigationType,
+        sourceIsMainFrame: Bool,
+        targetIsMainFrame: Bool
+    ) -> Bool {
+        guard isNonWebScheme(url) else { return false }
+        let scheme = (url.scheme ?? "").lowercased()
+        if systemAppSchemes.contains(scheme) { return true }
+        if navigationType == .linkActivated || navigationType == .formSubmitted { return true }
+        return navigationType == .other && sourceIsMainFrame && targetIsMainFrame
+    }
+
+    fileprivate static func openInExternalApp(_ url: URL, from presenter: UIViewController, announceFailure: Bool) {
+        UIApplication.shared.open(url, options: [:]) { success in
+            guard !success, announceFailure else { return }
+            DispatchQueue.main.async {
+                Toast.show("No app is installed for this link", from: presenter)
+            }
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         // Prefer KVC — a nil ObjC request crashes when bridged via `.request`.
         guard let actionRequest = navigationAction.safeRequest else {
@@ -3735,6 +3776,32 @@ extension WebViewController: WKNavigationDelegate {
         }
         YouTubeDarkMode.applyAppearance(to: webView, url: actionRequest.url)
         if let url = actionRequest.url {
+            let scheme = (url.scheme ?? "").lowercased()
+            // Custom schemes cannot load in WKWebView. Hand user taps and top-level
+            // "Open in app" navigations to the system; drop subframe deeplinks so
+            // portals cannot launch apps (or show "Unsupported URL") on their own.
+            if Self.isNonWebScheme(url) {
+                let userTap = navigationAction.navigationType == .linkActivated
+                    || navigationAction.navigationType == .formSubmitted
+                if Self.shouldOpenInExternalApp(
+                    url,
+                    navigationType: navigationAction.navigationType,
+                    sourceIsMainFrame: navigationAction.sourceFrame.isMainFrame,
+                    targetIsMainFrame: navigationAction.targetFrame?.isMainFrame ?? true
+                ) {
+                    XSiteProbe.log("nav.openExternal", ["url": url.absoluteString, "scheme": scheme])
+                    decisionHandler(.cancel)
+                    Self.openInExternalApp(url, from: self, announceFailure: userTap)
+                } else {
+                    if XSiteProbe.isRelevant(url) || scheme.contains("safari") || scheme.contains("twitter")
+                        || scheme.contains("x-") || scheme.contains("google") {
+                        XSiteProbe.log("nav.cancelScheme", ["url": url.absoluteString, "scheme": scheme])
+                    }
+                    decisionHandler(.cancel)
+                }
+                return
+            }
+
             let cleaned = URLTrackingCleaner.cleaned(url, enabled: identityProfile.stripTrackingParams)
             if cleaned != url, navigationAction.targetFrame?.isMainFrame ?? true {
                 decisionHandler(.cancel)
@@ -3780,18 +3847,6 @@ extension WebViewController: WKNavigationDelegate {
 
             if !isIncognito, PageMediaProbe.isLikelyMediaURL(url) {
                 _ = pageMediaProbe.noteMediaURL(url, mimeType: nil)
-            }
-
-            let scheme = (url.scheme ?? "").lowercased()
-            // Ignore App/deeplink schemes (common on Chinese portals like Sogou) to avoid "Unsupported URL".
-            let allowed = ["http", "https", "about", "blob", "data", "file"]
-            if !scheme.isEmpty && !allowed.contains(scheme) {
-                if XSiteProbe.isRelevant(url) || scheme.contains("safari") || scheme.contains("twitter")
-                    || scheme.contains("x-") || scheme.contains("google") {
-                    XSiteProbe.log("nav.cancelScheme", ["url": url.absoluteString, "scheme": scheme])
-                }
-                decisionHandler(.cancel)
-                return
             }
 
             if let redirected = YouTubeShortsFocus.redirectTarget(for: url), redirected != url {
@@ -4368,6 +4423,21 @@ extension WebViewController: WKUIDelegate {
 
         if let url, Self.isXSafariKickoutNavigation(url) {
             XSiteProbe.log("ui.ignoreKickoutPopup", ["url": url.absoluteString])
+            return nil
+        }
+
+        if let url, Self.isNonWebScheme(url) {
+            let userTap = navigationAction.navigationType == .linkActivated
+                || navigationAction.navigationType == .formSubmitted
+            if Self.shouldOpenInExternalApp(
+                url,
+                navigationType: navigationAction.navigationType,
+                sourceIsMainFrame: navigationAction.sourceFrame.isMainFrame,
+                targetIsMainFrame: true
+            ) {
+                XSiteProbe.log("ui.openExternal", ["url": url.absoluteString])
+                Self.openInExternalApp(url, from: self, announceFailure: userTap)
+            }
             return nil
         }
 
@@ -5609,10 +5679,22 @@ final class AuthPopupViewController: UIViewController, WKUIDelegate, WKNavigatio
             decisionHandler(.cancel)
             return
         }
-        let allowed = ["http", "https", "about", "blob", "data"]
-        if !scheme.isEmpty && !allowed.contains(scheme) {
-            XSiteProbe.log("popup.cancelScheme", ["url": url.absoluteString, "scheme": scheme])
-            decisionHandler(.cancel)
+        if WebViewController.isNonWebScheme(url) {
+            let userTap = navigationAction.navigationType == .linkActivated
+                || navigationAction.navigationType == .formSubmitted
+            if WebViewController.shouldOpenInExternalApp(
+                url,
+                navigationType: navigationAction.navigationType,
+                sourceIsMainFrame: navigationAction.sourceFrame.isMainFrame,
+                targetIsMainFrame: navigationAction.targetFrame?.isMainFrame ?? true
+            ) {
+                XSiteProbe.log("popup.openExternal", ["url": url.absoluteString, "scheme": scheme])
+                decisionHandler(.cancel)
+                WebViewController.openInExternalApp(url, from: self, announceFailure: userTap)
+            } else {
+                XSiteProbe.log("popup.cancelScheme", ["url": url.absoluteString, "scheme": scheme])
+                decisionHandler(.cancel)
+            }
             return
         }
         if XSiteProbe.isRelevant(url) {
