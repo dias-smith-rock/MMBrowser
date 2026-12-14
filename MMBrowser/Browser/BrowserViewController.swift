@@ -783,7 +783,8 @@ final class BrowserViewController: UIViewController {
             make.height.equalTo(BrowserTheme.addressBarHeight)
         }
         toolbar.snp.makeConstraints { make in
-            make.height.equalTo(BrowserTheme.toolbarHeight)
+            // Below required so the stack can collapse this row while scrolling.
+            make.height.equalTo(BrowserTheme.toolbarHeight).priority(999)
         }
         statusBarFill.snp.makeConstraints { make in
             make.top.leading.trailing.equalToSuperview()
@@ -1092,15 +1093,6 @@ final class BrowserViewController: UIViewController {
         toolbar.isHidden = compact
         toolbar.alpha = compact ? 0 : 1
 
-        chromeHeightConstraint?.update(
-            offset: (compact ? BrowserTheme.chromeCompactHeight : BrowserTheme.chromeHeight) + cleanerExtra
-        )
-        addressBar.snp.updateConstraints { make in
-            make.height.equalTo(
-                (compact ? BrowserTheme.chromeCompactPillHeight : BrowserTheme.addressBarHeight) + cleanerExtra
-            )
-        }
-
         let cleanerCapsule = compact && cleanerOn
         chromeCard.backgroundColor = compact
             ? .clear
@@ -1120,10 +1112,19 @@ final class BrowserViewController: UIViewController {
         }
         chromeStack.snp.remakeConstraints { make in
             if compact {
-                make.edges.equalToSuperview()
+                // Host stays 48pt so the pill has room around it; the 36pt bar is centered.
+                make.leading.trailing.centerY.equalToSuperview()
             } else {
                 make.edges.equalToSuperview().inset(UIEdgeInsets(top: 8, left: 8, bottom: 6, right: 8))
             }
+        }
+        chromeHeightConstraint?.update(
+            offset: (compact ? BrowserTheme.chromeCompactHeight : BrowserTheme.chromeHeight) + cleanerExtra
+        )
+        addressBar.snp.updateConstraints { make in
+            make.height.equalTo(
+                (compact ? BrowserTheme.chromeCompactPillHeight : BrowserTheme.addressBarHeight) + cleanerExtra
+            )
         }
         if compact {
             view.bringSubviewToFront(chromeHost)

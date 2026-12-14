@@ -153,7 +153,7 @@ final class FeatureHighlightsViewController: UIViewController {
         imageView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         imageCard.addSubview(imageView)
         imageView.snp.makeConstraints { make in
-            make.edges.equalToSuperview().inset(6)
+            make.edges.equalToSuperview().inset(6).priority(999)
         }
 
         let titleLabel = UILabel()
@@ -188,13 +188,14 @@ final class FeatureHighlightsViewController: UIViewController {
         card.addSubview(stack)
 
         stack.snp.makeConstraints { make in
-            make.top.equalToSuperview().offset(14)
-            make.leading.trailing.equalToSuperview().inset(14)
-            make.bottom.equalToSuperview().offset(-14)
+            make.top.equalToSuperview().offset(14).priority(999)
+            make.leading.trailing.equalToSuperview().inset(14).priority(999)
+            make.bottom.equalToSuperview().offset(-14).priority(999)
         }
         // Keep illustration dominant but leave room for copy on short sheets.
+        // Below required so a card can be framed at zero before the first layout pass.
         imageCard.snp.makeConstraints { make in
-            make.height.greaterThanOrEqualTo(180)
+            make.height.greaterThanOrEqualTo(180).priority(999)
             make.height.equalTo(stack.snp.height).multipliedBy(0.58).priority(.high)
         }
         return card

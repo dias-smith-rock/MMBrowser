@@ -18,7 +18,8 @@ enum BrowserTheme {
     static let addressBarHeight: CGFloat = 44
     /// Stacked bottom chrome card: address field + icon row (+ vertical insets).
     static let chromeCardInset: CGFloat = 10
-    static let chromeHeight: CGFloat = addressBarHeight + toolbarHeight + 22
+    /// 8pt top inset + 4pt stack spacing + 6pt bottom inset.
+    static let chromeHeight: CGFloat = addressBarHeight + toolbarHeight + 18
     /// Scroll-collapsed floating domain pill at the bottom of the screen.
     static let chromeCompactPillHeight: CGFloat = 36
     static let chromeCompactHeight: CGFloat = 48
