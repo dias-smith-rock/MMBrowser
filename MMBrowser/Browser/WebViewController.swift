@@ -303,6 +303,11 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     private var youtubeNativePlayerObserver: NSObjectProtocol?
     /// Bumps when a newer song tap replaces an in-flight resolve, so a failed older tap does not open its page.
     private var youtubeLinkPlaybackGeneration = 0
+    /// Lets a failed album resolve open the YouTube page without the intercept catching that load.
+    private var youtubeAlbumFallbackUntil: Date?
+    /// Album tap in progress. A commit of that album page is sent back so the player can open instead.
+    private var youtubeAlbumHoldId: String?
+    private var youtubeAlbumHoldURL: URL?
     /// Large media/PiP bridge — installed before first likely-media document load (or PiP intent).
     private var didInstallMediaScript = false
     private var didInstallPageMediaScript = false
@@ -3226,6 +3231,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         force: Bool,
         overrideVideoId: String? = nil,
         allowMusicHost: Bool = false,
+        albumPlaylistId: String? = nil,
         completion: ((Bool) -> Void)? = nil
     ) {
         guard AppSettings.youtubeNativePlayerEnabled else {
@@ -3298,7 +3304,8 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     headers: YouTubeStreamResolver.streamPlaybackHeaders,
                     web: self,
                     hostView: hostView,
-                    videoId: videoId
+                    videoId: videoId,
+                    albumPlaylistId: albumPlaylistId
                 ) { [weak self] used in
                     self?.finishCustomPlayerAttempt(used, completion: completion)
                 }
@@ -3321,17 +3328,26 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     /// A tapped song/video on YouTube. Resolve first; open the watch page only if that fails.
-    private func beginYouTubeLinkPlayback(videoId: String, fallbackURL: URL) {
+    private func beginYouTubeLinkPlayback(videoId: String, fallbackURL: URL, albumPlaylistId: String? = nil) {
         let videoId = videoId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard videoId.count >= 6 else {
-            load(url: fallbackURL)
+            loadYouTubePage(fallbackURL)
             return
         }
         guard AppSettings.youtubeNativePlayerEnabled, YouTubeDarkMode.isYouTube(webView?.url) else {
-            load(url: fallbackURL)
+            loadYouTubePage(fallbackURL)
             return
         }
+        if let albumPlaylistId {
+            rememberAlbumPage(albumPlaylistId)
+            webView?.stopLoading()
+        }
         if youtubeNativeLastVideoId == videoId, CustomPipController.shared.isActive {
+            if let albumPlaylistId {
+                CustomPipController.shared.useAlbumPlaylist(albumPlaylistId)
+            }
+            leaveHeldAlbumPageIfNeeded()
+            CustomPipController.shared.presentAlbumPlayer()
             return
         }
         if youtubeNativeResolveInFlightId == videoId {
@@ -3345,12 +3361,64 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             reason: "link",
             force: true,
             overrideVideoId: videoId,
-            allowMusicHost: true
+            allowMusicHost: true,
+            albumPlaylistId: albumPlaylistId
         ) { [weak self] used in
             guard let self, self.youtubeLinkPlaybackGeneration == generation else { return }
-            guard !used else { return }
-            self.load(url: fallbackURL)
+            guard used else {
+                self.clearAlbumHold()
+                self.loadYouTubePage(fallbackURL)
+                return
+            }
+            self.leaveHeldAlbumPageIfNeeded()
+            if albumPlaylistId != nil {
+                CustomPipController.shared.presentAlbumPlayer()
+            }
         }
+    }
+
+    private func rememberAlbumPage(_ playlistId: String) {
+        let id = playlistId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id.hasPrefix("OLAK") else { return }
+        if youtubeAlbumHoldId == nil {
+            youtubeAlbumHoldURL = webView?.url
+        }
+        youtubeAlbumHoldId = id
+    }
+
+    private func clearAlbumHold() {
+        youtubeAlbumHoldId = nil
+        youtubeAlbumHoldURL = nil
+    }
+
+    /// The album watch page got ahead of playback. Return to the page the user tapped from.
+    private func leaveHeldAlbumPageIfNeeded() {
+        guard let hold = youtubeAlbumHoldId, let webView, let now = webView.url,
+              YouTubeStreamResolver.albumPlaylistId(from: now) == hold,
+              youtubeAlbumHoldURL?.absoluteString != now.absoluteString
+        else { return }
+        clearAlbumHold()
+        webView.stopLoading()
+        if webView.canGoBack {
+            webView.goBack()
+        }
+    }
+
+    private func loadYouTubePage(_ url: URL) {
+        clearAlbumHold()
+        if YouTubeStreamResolver.albumPlaylistId(from: url) != nil {
+            youtubeAlbumFallbackUntil = Date().addingTimeInterval(8)
+        }
+        load(url: url)
+    }
+
+    private func isYouTubeAlbumFallbackNavigation() -> Bool {
+        guard let until = youtubeAlbumFallbackUntil else { return false }
+        if Date() > until {
+            youtubeAlbumFallbackUntil = nil
+            return false
+        }
+        return true
     }
 
     private func installYouTubeLinkPlaybackScriptIfNeeded() {
@@ -3381,12 +3449,53 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
 
     fileprivate func handleYouTubeLinkPlayMessage(_ message: WKScriptMessage) {
         guard message.name == YouTubeLinkPlayback.handlerName,
-              let body = message.body as? [String: Any],
-              let videoId = (body["videoId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              videoId.count >= 6
+              let body = message.body as? [String: Any]
         else { return }
-        let fallback = youtubeWatchFallback(videoId: videoId, href: body["href"] as? String)
-        beginYouTubeLinkPlayback(videoId: videoId, fallbackURL: fallback)
+        let videoId = (body["videoId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let href = body["href"] as? String
+        let playlistId = (body["playlistId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if videoId.count >= 6 {
+            let fallback = youtubeWatchFallback(videoId: videoId, href: href)
+            let albumId = playlistId.hasPrefix("OLAK") ? playlistId : nil
+            beginYouTubeLinkPlayback(videoId: videoId, fallbackURL: fallback, albumPlaylistId: albumId)
+            return
+        }
+        guard playlistId.hasPrefix("OLAK") else { return }
+        let fallback = albumFallbackURL(playlistId: playlistId, href: href)
+        beginYouTubeAlbumPlayback(playlistId: playlistId, fallbackURL: fallback)
+    }
+
+    /// A tapped album has a playlist id and often no video id. Play its first song in the built-in player.
+    private func beginYouTubeAlbumPlayback(playlistId: String, fallbackURL: URL) {
+        guard AppSettings.youtubeNativePlayerEnabled, YouTubeDarkMode.isYouTube(webView?.url) else {
+            loadYouTubePage(fallbackURL)
+            return
+        }
+        rememberAlbumPage(playlistId)
+        webView?.stopLoading()
+        PipProbe.log("ytNative.album", ["list": playlistId])
+        Task { @MainActor [weak self] in
+            let tracks = await YouTubeStreamResolver.albumTracks(playlistId: playlistId)
+            guard let self else { return }
+            guard let videoId = tracks.first?.videoId else {
+                self.loadYouTubePage(fallbackURL)
+                return
+            }
+            var watch = "https://www.youtube.com/watch?v=\(videoId)&list=\(playlistId)"
+            if let encoded = playlistId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                watch = "https://www.youtube.com/watch?v=\(videoId)&list=\(encoded)"
+            }
+            let fallback = URL(string: watch) ?? fallbackURL
+            self.beginYouTubeLinkPlayback(videoId: videoId, fallbackURL: fallback, albumPlaylistId: playlistId)
+        }
+    }
+
+    private func albumFallbackURL(playlistId: String, href: String?) -> URL {
+        if let href, let url = URL(string: href), YouTubeDarkMode.isYouTube(url) {
+            return url
+        }
+        let encoded = playlistId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? playlistId
+        return URL(string: "https://www.youtube.com/playlist?list=\(encoded)")!
     }
 
     /// Starts a cookie-aware download for the best offline candidate (progressive MP4, else HLS).
@@ -3863,6 +3972,24 @@ extension WebViewController: WKNavigationDelegate {
             }
 
             if isMainFrame,
+               AppSettings.youtubeNativePlayerEnabled,
+               YouTubeDarkMode.isYouTube(webView.url),
+               navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .other,
+               !isYouTubeAlbumFallbackNavigation(),
+               let albumId = YouTubeStreamResolver.albumPlaylistId(from: url) {
+                if let videoId = YouTubeStreamResolver.videoId(from: url),
+                   videoId != YouTubeStreamResolver.videoId(from: webView.url) {
+                    decisionHandler(.cancel)
+                    beginYouTubeLinkPlayback(videoId: videoId, fallbackURL: url, albumPlaylistId: albumId)
+                    return
+                }
+                if YouTubeStreamResolver.videoId(from: url) == nil {
+                    decisionHandler(.cancel)
+                    beginYouTubeAlbumPlayback(playlistId: albumId, fallbackURL: url)
+                    return
+                }
+            }
+            if isMainFrame,
                navigationAction.navigationType == .linkActivated,
                AppSettings.youtubeNativePlayerEnabled,
                YouTubeDarkMode.isYouTube(webView.url),
@@ -4012,7 +4139,13 @@ extension WebViewController: WKNavigationDelegate {
                 pageMediaProbe.clearSessionOffers()
             }
             let ytId = YouTubeStreamResolver.videoId(from: webView.url)
-            if ytId != youtubeNativeLastVideoId {
+            let committedAlbum = YouTubeStreamResolver.albumPlaylistId(from: webView.url)
+            let holdingAlbum = youtubeAlbumHoldId != nil && committedAlbum == youtubeAlbumHoldId
+            if holdingAlbum {
+                DispatchQueue.main.async { [weak self] in
+                    self?.leaveHeldAlbumPageIfNeeded()
+                }
+            } else if ytId != youtubeNativeLastVideoId && ytId != youtubeNativeResolveInFlightId {
                 youtubeNativeResolveTask?.cancel()
                 youtubeNativeResolveInFlightId = nil
                 youtubeNativeLastVideoId = nil
@@ -4032,6 +4165,7 @@ extension WebViewController: WKNavigationDelegate {
         }
         desktopUAHintGeneration += 1
         if YouTubeDarkMode.isYouTube(webView.url) {
+            youtubeAlbumFallbackUntil = nil
             installYouTubeLinkPlaybackScriptIfNeeded()
         }
         CustomPipController.shared.restoreCustomPlayerPageFlag(for: self)
@@ -4457,11 +4591,21 @@ extension WebViewController: WKUIDelegate {
         // Plain target=_blank links keep the old new-tab behavior.
         if !looksLikeAuthPopup, let url {
             if AppSettings.youtubeNativePlayerEnabled,
-               YouTubeDarkMode.isYouTube(webView.url),
-               let videoId = YouTubeStreamResolver.videoId(from: url),
-               videoId != YouTubeStreamResolver.videoId(from: webView.url) {
-                beginYouTubeLinkPlayback(videoId: videoId, fallbackURL: url)
-                return nil
+               YouTubeDarkMode.isYouTube(webView.url) {
+                if let videoId = YouTubeStreamResolver.videoId(from: url),
+                   videoId != YouTubeStreamResolver.videoId(from: webView.url) {
+                    beginYouTubeLinkPlayback(
+                        videoId: videoId,
+                        fallbackURL: url,
+                        albumPlaylistId: YouTubeStreamResolver.albumPlaylistId(from: url)
+                    )
+                    return nil
+                }
+                if YouTubeStreamResolver.videoId(from: url) == nil,
+                   let albumId = YouTubeStreamResolver.albumPlaylistId(from: url) {
+                    beginYouTubeAlbumPlayback(playlistId: albumId, fallbackURL: url)
+                    return nil
+                }
             }
             if let unwrapped = Self.urlByUnwrappingSafariEscapeScheme(url) {
                 load(url: unwrapped)

@@ -36,6 +36,8 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
     private let initialTitle: String
     private let currentSongTitle: String?
     private weak var sourceWebView: WKWebView?
+    /// When set, the list is this album only and the current page is not scraped.
+    private let albumPlaylistId: String?
     private let playerLayer = AVPlayerLayer()
     private let videoContainer = UIView()
     private let minimizeButton = UIButton(type: .system)
@@ -93,6 +95,7 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         shuffleOn: Bool = true,
         repeatMode: RepeatMode = .all,
         webView: WKWebView?,
+        albumPlaylistId: String? = nil,
         accentColor: UIColor,
         libraryContainerID: UUID?,
         savesToMySongs: Bool
@@ -105,6 +108,7 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         self.shuffleOn = shuffleOn
         self.repeatMode = repeatMode
         self.sourceWebView = webView
+        self.albumPlaylistId = albumPlaylistId
         self.accentColor = accentColor
         self.libraryContainerID = libraryContainerID
         self.savesToMySongs = savesToMySongs
@@ -138,7 +142,11 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         configureList()
         installFallbackTrack()
         observeRate()
-        loadPlaylist()
+        if let albumPlaylistId {
+            loadAlbumPlaylist(albumPlaylistId)
+        } else {
+            loadPlaylist()
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -729,6 +737,47 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         }
         if lower.hasSuffix(" - youtube") { return false }
         return true
+    }
+
+    /// Shows this album's songs and drops anything scraped from the surrounding page.
+    func showAlbumPlaylist(_ playlistId: String) {
+        loadAlbumPlaylist(playlistId)
+    }
+
+    private var albumLoadId: String?
+
+    private func loadAlbumPlaylist(_ playlistId: String) {
+        albumLoadId = playlistId
+        Task { @MainActor [weak self] in
+            let rows = await YouTubeStreamResolver.albumTracks(playlistId: playlistId)
+            guard let self, self.albumLoadId == playlistId, !rows.isEmpty else { return }
+            self.applyAlbumTracks(rows)
+        }
+    }
+
+    private func applyAlbumTracks(_ rows: [YouTubeStreamResolver.AlbumTrack]) {
+        var parsed: [Track] = []
+        var seen = Set<String>()
+        for row in rows {
+            let id = row.videoId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard id.count >= 6, seen.insert(id).inserted else { continue }
+            parsed.append(Track(
+                videoId: id,
+                title: titleForTrack(videoId: id, scraped: row.title),
+                author: Self.clean(row.author),
+                durationText: Self.durationText(row.durationText),
+                thumbnailURL: Self.youtubePosterURL(for: id)
+            ))
+            if parsed.count >= 100 { break }
+        }
+        guard !parsed.isEmpty else { return }
+        tracks = parsed
+        resetNextPlan()
+        applyCount()
+        refreshNowPlayingTitle()
+        tableView.reloadData()
+        refreshTransport()
+        scrollToCurrent()
     }
 
     private func loadPlaylist() {

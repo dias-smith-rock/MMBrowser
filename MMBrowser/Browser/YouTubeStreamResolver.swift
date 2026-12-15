@@ -108,6 +108,238 @@ enum YouTubeStreamResolver {
         return PageMediaProbe.videoID(fromPageURL: url.absoluteString)
     }
 
+    /// YouTube album playlists use an `OLAK` list id and often have no `v=` on the tapped link.
+    static func albumPlaylistId(from url: URL?) -> String? {
+        guard let url, isYouTube(url) else { return nil }
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let list = comps.queryItems?.first(where: { $0.name == "list" })?.value
+        else { return nil }
+        let trimmed = list.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("OLAK"), trimmed.count >= 12 else { return nil }
+        return trimmed
+    }
+
+    struct AlbumTrack: Equatable {
+        let videoId: String
+        var title: String
+        var author: String
+        var durationText: String
+    }
+
+    /// Songs that belong to this album, in album order. Does not include recommendations.
+    static func albumTracks(playlistId: String) async -> [AlbumTrack] {
+        let id = playlistId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id.hasPrefix("OLAK"), id.count >= 12 else { return [] }
+        if let cached = cachedAlbumTracks(for: id) { return cached }
+
+        var tracks: [AlbumTrack] = []
+        var seen = Set<String>()
+        var continuation: String?
+        var page = 0
+        repeat {
+            let payload: [String: Any]
+            if let continuation {
+                payload = ["context": albumBrowseContext(), "continuation": continuation]
+            } else {
+                payload = ["context": albumBrowseContext(), "browseId": "VL\(id)"]
+            }
+            guard let json = await postAlbumBrowse(payload) else { break }
+            let parsed = parseAlbumBrowse(json, playlistId: id)
+            for track in parsed.tracks where seen.insert(track.videoId).inserted {
+                tracks.append(track)
+                if tracks.count >= 100 { break }
+            }
+            let next = parsed.continuation
+            if next == nil || next == continuation { break }
+            continuation = next
+            page += 1
+        } while tracks.count < 100 && page < 4
+
+        if !tracks.isEmpty {
+            storeAlbumTracks(tracks, for: id)
+        }
+        return tracks
+    }
+
+    private static let albumBrowseClientVersion = "2.20261214.00.00"
+    private static let albumTrackCacheLock = NSLock()
+    private static var albumTrackCache: [String: (at: Date, tracks: [AlbumTrack])] = [:]
+    private static let albumTrackTTL: TimeInterval = 10 * 60
+
+    private static func albumBrowseContext() -> [String: Any] {
+        [
+            "client": [
+                "clientName": "MWEB",
+                "clientVersion": albumBrowseClientVersion,
+                "hl": "en",
+                "gl": "US",
+            ] as [String: Any],
+        ]
+    }
+
+    private static func postAlbumBrowse(_ payload: [String: Any]) async -> Any? {
+        guard let url = URL(string: "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"),
+              let body = try? JSONSerialization.data(withJSONObject: payload)
+        else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("https://m.youtube.com", forHTTPHeaderField: "Origin")
+        request.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            forHTTPHeaderField: "User-Agent"
+        )
+        request.setValue("2", forHTTPHeaderField: "X-YouTube-Client-Name")
+        request.setValue(albumBrowseClientVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            return try JSONSerialization.jsonObject(with: data)
+        } catch {
+            return nil
+        }
+    }
+
+    private static func parseAlbumBrowse(_ json: Any, playlistId: String) -> (tracks: [AlbumTrack], continuation: String?) {
+        var tracks: [AlbumTrack] = []
+        var seen = Set<String>()
+        var continuation: String?
+        func walk(_ node: Any) {
+            if let array = node as? [Any] {
+                for item in array { walk(item) }
+                return
+            }
+            guard let dict = node as? [String: Any] else { return }
+            if let lockup = dict["lockupViewModel"] as? [String: Any],
+               let track = albumTrack(from: lockup, playlistId: playlistId),
+               seen.insert(track.videoId).inserted {
+                tracks.append(track)
+            }
+            if continuation == nil, let token = continuationToken(in: dict["continuationItemViewModel"]) {
+                continuation = token
+            }
+            for (key, value) in dict where key != "lockupViewModel" && key != "continuationItemViewModel" {
+                if value is [String: Any] || value is [Any] { walk(value) }
+            }
+        }
+        walk(json)
+        return (tracks, continuation)
+    }
+
+    private static func continuationToken(in node: Any?) -> String? {
+        guard let node else { return nil }
+        if let dict = node as? [String: Any] {
+            if let token = dict["token"] as? String, token.count > 20 { return token }
+            for value in dict.values {
+                if let token = continuationToken(in: value) { return token }
+            }
+        } else if let array = node as? [Any] {
+            for value in array {
+                if let token = continuationToken(in: value) { return token }
+            }
+        }
+        return nil
+    }
+
+    private static func albumTrack(from lockup: [String: Any], playlistId: String) -> AlbumTrack? {
+        guard let videoId = watchVideoId(in: lockup, playlistId: playlistId) else { return nil }
+        return AlbumTrack(
+            videoId: videoId,
+            title: lockupTitle(lockup),
+            author: lockupAuthor(lockup),
+            durationText: lockupDuration(lockup)
+        )
+    }
+
+    private static func watchVideoId(in node: Any, playlistId: String) -> String? {
+        var matched: String?
+        func walk(_ node: Any) {
+            if matched != nil { return }
+            if let dict = node as? [String: Any] {
+                if let watch = dict["watchEndpoint"] as? [String: Any],
+                   let id = watch["videoId"] as? String,
+                   id.count >= 6,
+                   (watch["playlistId"] as? String) == playlistId {
+                    matched = id
+                    return
+                }
+                for value in dict.values { walk(value) }
+            } else if let array = node as? [Any] {
+                for value in array { walk(value) }
+            }
+        }
+        walk(node)
+        return matched
+    }
+
+    private static func lockupTitle(_ lockup: [String: Any]) -> String {
+        guard let metadata = lockup["metadata"] as? [String: Any],
+              let view = metadata["lockupMetadataViewModel"] as? [String: Any],
+              let title = view["title"] as? [String: Any],
+              let content = title["content"] as? String
+        else { return "" }
+        return content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func lockupAuthor(_ lockup: [String: Any]) -> String {
+        guard let metadata = lockup["metadata"] as? [String: Any],
+              let view = metadata["lockupMetadataViewModel"] as? [String: Any],
+              let meta = view["metadata"] as? [String: Any],
+              let content = meta["contentMetadataViewModel"] as? [String: Any],
+              let rows = content["metadataRows"] as? [Any],
+              let first = rows.first as? [String: Any],
+              let parts = first["metadataParts"] as? [Any],
+              let part = parts.first as? [String: Any],
+              let text = part["text"] as? [String: Any],
+              let author = text["content"] as? String
+        else { return "" }
+        return author.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func lockupDuration(_ node: Any) -> String {
+        if let dict = node as? [String: Any] {
+            if let badge = dict["thumbnailBadgeViewModel"] as? [String: Any],
+               let text = badge["text"] as? String {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.range(of: #"^\d{1,2}:\d{2}(?::\d{2})?$"#, options: .regularExpression) != nil {
+                    return trimmed
+                }
+            }
+            for value in dict.values {
+                let found = lockupDuration(value)
+                if !found.isEmpty { return found }
+            }
+        } else if let array = node as? [Any] {
+            for value in array {
+                let found = lockupDuration(value)
+                if !found.isEmpty { return found }
+            }
+        }
+        return ""
+    }
+
+    private static func cachedAlbumTracks(for playlistId: String) -> [AlbumTrack]? {
+        albumTrackCacheLock.lock()
+        defer { albumTrackCacheLock.unlock() }
+        guard let hit = albumTrackCache[playlistId] else { return nil }
+        if Date().timeIntervalSince(hit.at) > albumTrackTTL || hit.tracks.isEmpty {
+            albumTrackCache[playlistId] = nil
+            return nil
+        }
+        return hit.tracks
+    }
+
+    private static func storeAlbumTracks(_ tracks: [AlbumTrack], for playlistId: String) {
+        albumTrackCacheLock.lock()
+        albumTrackCache[playlistId] = (Date(), tracks)
+        albumTrackCacheLock.unlock()
+    }
+
+    private static func isYouTube(_ url: URL) -> Bool {
+        YouTubeDarkMode.isYouTube(url)
+    }
+
     static func resolve(videoId: String) async throws -> Playback {
         try await resolve(videoId: videoId, forceRefresh: false)
     }
@@ -250,16 +482,23 @@ enum YouTubeLinkPlayback {
 
     private static let scriptSource = """
     (function(){
-      if (window.__mmYTLinkPlayInstalled) return;
-      window.__mmYTLinkPlayInstalled = true;
+      if (window.__mmYTLinkPlayV3) return;
+      window.__mmYTLinkPlayV3 = true;
       if (typeof window.__mmYTNativePlay !== 'boolean') window.__mmYTNativePlay = false;
+      function youtubeURL(href) {
+        try { return new URL(href, location.href); } catch (e) { return null; }
+      }
+      function isYouTubeHost(hostname) {
+        var h = (hostname || '').toLowerCase();
+        return h === 'youtu.be' || h === 'youtube.com' || h.slice(-12) === '.youtube.com'
+          || h === 'youtube-nocookie.com' || h.slice(-21) === '.youtube-nocookie.com';
+      }
       function videoIdFromURL(href) {
         try {
-          var u = new URL(href, location.href);
+          var u = youtubeURL(href);
+          if (!u) return null;
           var h = (u.hostname || '').toLowerCase();
-          var yt = h === 'youtu.be' || h === 'youtube.com' || h.slice(-12) === '.youtube.com'
-            || h === 'youtube-nocookie.com' || h.slice(-21) === '.youtube-nocookie.com';
-          if (!yt) return null;
+          if (!isYouTubeHost(h)) return null;
           if (h === 'youtu.be') {
             var parts = (u.pathname || '').split('/').filter(Boolean);
             var id = parts[0] || '';
@@ -278,33 +517,103 @@ enum YouTubeLinkPlayback {
           return null;
         } catch (e) { return null; }
       }
-      document.addEventListener('click', function(e) {
+      function albumListFromURL(href) {
+        var u = youtubeURL(href);
+        if (!u || !isYouTubeHost(u.hostname)) return null;
+        var list = u.searchParams.get('list') || '';
+        if (list.indexOf('OLAK') === 0 && list.length >= 12) return list;
+        return null;
+      }
+      var lastClaim = 0;
+      var lastKey = '';
+      function cancelTap(e) {
+        e.preventDefault();
+        try { e.stopImmediatePropagation(); } catch (err) { try { e.stopPropagation(); } catch (err2) {} }
+      }
+      function claimTap(e) {
         if (!window.__mmYTNativePlay) return;
-        if (!e.isTrusted || e.button !== 0) return;
+        if (!e.isTrusted) return;
+        if (e.button && e.button !== 0) return;
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         var path = e.composedPath ? e.composedPath() : [e.target];
         var href = null;
         var id = null;
+        var album = null;
         for (var i = 0; i < path.length; i++) {
           var n = path[i];
           if (!n || n.nodeType !== 1) continue;
-          if (!href && n.tagName === 'A' && n.href) href = n.href;
+          if (n.tagName === 'A' && n.href) {
+            if (!href) href = n.href;
+            if (!album) album = albumListFromURL(n.href);
+            if (!id) id = videoIdFromURL(n.href);
+          }
           if (!id && n.getAttribute) {
             var dataId = n.getAttribute('data-video-id');
             if (dataId && dataId.length >= 6 && dataId.indexOf(',') === -1 && dataId.indexOf(' ') === -1) id = dataId;
           }
-          if (href && id) break;
         }
         if (!id && href) id = videoIdFromURL(href);
-        if (!id) return;
-        if (id === videoIdFromURL(location.href)) return;
-        if (!href) href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(id);
-        e.preventDefault();
-        try { e.stopImmediatePropagation(); } catch (err) { try { e.stopPropagation(); } catch (err2) {} }
+        if (!album && href) album = albumListFromURL(href);
+        if (!id && !album) return;
+        if (id && id === videoIdFromURL(location.href) && !album) return;
+        if (e.type === 'pointerdown' && !album) return;
+        cancelTap(e);
+        var key = (album || '') + '|' + (id || '');
+        var now = Date.now();
+        if (key === lastKey && now - lastClaim < 800) return;
+        lastKey = key;
+        lastClaim = now;
+        if (!href) {
+          href = id
+            ? ('https://www.youtube.com/watch?v=' + encodeURIComponent(id))
+            : ('https://www.youtube.com/playlist?list=' + encodeURIComponent(album));
+        }
         try {
-          window.webkit.messageHandlers.mmYouTubeLinkPlay.postMessage({ videoId: id, href: href });
+          window.webkit.messageHandlers.mmYouTubeLinkPlay.postMessage({
+            videoId: id || '',
+            playlistId: album || '',
+            href: href
+          });
         } catch (err3) {}
-      }, true);
+      }
+      document.addEventListener('pointerdown', claimTap, true);
+      document.addEventListener('pointerup', claimTap, true);
+      document.addEventListener('click', claimTap, true);
+      // Album cards often navigate with history.pushState instead of a real link.
+      function claimAlbumNavigation(url) {
+        if (!window.__mmYTNativePlay || !url) return false;
+        var u = youtubeURL(String(url));
+        if (!u || !isYouTubeHost(u.hostname)) return false;
+        var list = u.searchParams.get('list') || '';
+        if (list.indexOf('OLAK') !== 0 || list.length < 12) return false;
+        var id = videoIdFromURL(u.href) || '';
+        var here = youtubeURL(location.href);
+        var hereList = here ? (here.searchParams.get('list') || '') : '';
+        if (id && id === videoIdFromURL(location.href) && list === hereList) return false;
+        var key = list + '|' + id;
+        var now = Date.now();
+        if (key === lastKey && now - lastClaim < 800) return true;
+        lastKey = key;
+        lastClaim = now;
+        try {
+          window.webkit.messageHandlers.mmYouTubeLinkPlay.postMessage({
+            videoId: id,
+            playlistId: list,
+            href: u.href
+          });
+        } catch (err) {}
+        return true;
+      }
+      var nativePush = history.pushState;
+      var nativeReplace = history.replaceState;
+      history.pushState = function(state, title, url) {
+        if (url && claimAlbumNavigation(url)) return;
+        return nativePush.apply(history, arguments);
+      };
+      history.replaceState = function(state, title, url) {
+        if (url && claimAlbumNavigation(url)) return;
+        return nativeReplace.apply(history, arguments);
+      };
     })();
     """
 }

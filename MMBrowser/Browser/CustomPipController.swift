@@ -4,7 +4,7 @@ import AVKit
 import MediaPlayer
 import WebKit
 
-/// Custom floating player → system PiP + Now Playing on background → custom again on foreground.
+/// Custom floating player. Background playback stays on the audio session and does not open PiP.
 @MainActor
 final class CustomPipController: NSObject {
     static let shared = CustomPipController()
@@ -48,6 +48,8 @@ final class CustomPipController: NSObject {
     private var activeSongTitle: String?
     /// YouTube id of the item the built-in player is actually playing.
     private var activeVideoId: String?
+    /// Set when playback started from an album, so the playlist stays that album.
+    private var activeAlbumPlaylistId: String?
     private var playlistSwapGeneration = 0
     private var isSwappingPlaylistItem = false
     /// Kept after the page is minimized so shuffle, repeat, and the track list stay with the float.
@@ -191,6 +193,7 @@ final class CustomPipController: NSObject {
         web: WebViewController,
         hostView: UIView,
         videoId: String? = nil,
+        albumPlaylistId: String? = nil,
         completion: ((Bool) -> Void)? = nil
     ) -> Bool {
         guard AppSettings.youtubeNativePlayerEnabled || AppSettings.pictureInPictureEnabled else {
@@ -221,6 +224,8 @@ final class CustomPipController: NSObject {
             self.activeVideoId = YouTubeStreamResolver.videoId(from: web.webView?.url)
         }
         self.playbackTitleOverride = nil
+        let album = albumPlaylistId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.activeAlbumPlaylistId = album.hasPrefix("OLAK") ? album : nil
         let song = trimmed ?? ""
         if !song.isEmpty, song != self.activeVideoId, song != "Video", !Self.looksLikeMediaAddress(song) {
             self.activeSongTitle = song
@@ -377,6 +382,7 @@ final class CustomPipController: NSObject {
         playlistSwapGeneration += 1
         isSwappingPlaylistItem = false
         activeVideoId = nil
+        activeAlbumPlaylistId = nil
         activeSongTitle = nil
         playbackTitleOverride = nil
         if let page = playlistController {
@@ -548,12 +554,16 @@ final class CustomPipController: NSObject {
     private func handleItemStatus(_ status: AVPlayerItem.Status, error: Error?) {
         switch status {
         case .readyToPlay:
-            if isSwappingPlaylistItem {
+            let swapping = isSwappingPlaylistItem
+            if swapping {
                 isSwappingPlaylistItem = false
                 playlistController?.setResolving(false)
             }
             reportStartResult(true, reason: "ready")
             updateNowPlaying(isPlaying: (player?.rate ?? 0) > 0.01)
+            if !swapping, activeAlbumPlaylistId != nil {
+                presentPlaylistPlayer()
+            }
         case .failed:
             if isSwappingPlaylistItem {
                 isSwappingPlaylistItem = false
@@ -803,7 +813,7 @@ final class CustomPipController: NSObject {
         } catch {}
         let controller = AVPictureInPictureController(playerLayer: playerLayer)
         controller?.delegate = self
-        controller?.canStartPictureInPictureAutomaticallyFromInline = true
+        controller?.canStartPictureInPictureAutomaticallyFromInline = false
         pipController = controller
     }
 
@@ -979,6 +989,20 @@ final class CustomPipController: NSObject {
         page.loadViewIfNeeded()
     }
 
+    /// Opens the playback page for an album that just started, instead of leaving the album page up.
+    func presentAlbumPlayer() {
+        guard activeAlbumPlaylistId != nil else { return }
+        presentPlaylistPlayer()
+    }
+
+    /// Replaces the open playlist with this album's songs. Page scrapes include other videos.
+    func useAlbumPlaylist(_ playlistId: String) {
+        let id = playlistId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id.hasPrefix("OLAK") else { return }
+        activeAlbumPlaylistId = id
+        playlistController?.showAlbumPlaylist(id)
+    }
+
     private func makePlaylistController(player: AVPlayer) -> CustomPipPlaylistPlayerViewController? {
         let page = CustomPipPlaylistPlayerViewController(
             player: player,
@@ -989,6 +1013,7 @@ final class CustomPipController: NSObject {
             shuffleOn: shuffleOn,
             repeatMode: playlistRepeatMode,
             webView: webController?.webView,
+            albumPlaylistId: activeAlbumPlaylistId,
             accentColor: currentSpaceAccentColor(),
             libraryContainerID: webController?.libraryContainerID,
             savesToMySongs: webController?.savesLibraryHistory ?? false
@@ -1254,7 +1279,12 @@ final class CustomPipController: NSObject {
 
     @objc private func appDidEnterBackground() {
         guard mode == .custom, !isHandoffInProgress else { return }
-        handoffToSystemPiP()
+        let playing = (player?.rate ?? 0) > 0.01
+        PipProbe.log("customPip.background.keepAudio", ["playing": playing])
+        if playing {
+            playAtCurrentRate()
+        }
+        updateNowPlaying(isPlaying: playing)
     }
 
     @objc private func appWillEnterForeground() {
