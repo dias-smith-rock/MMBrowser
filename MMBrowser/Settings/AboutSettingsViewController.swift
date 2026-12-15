@@ -69,7 +69,9 @@ final class AboutSettingsViewController: UIViewController, UITableViewDataSource
 
         switch indexPath.row {
         case 0:
-            cell.textLabel?.text = "X Browser 1.0"
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+            let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+            cell.textLabel?.text = trimmed.isEmpty ? "X Browser" : "X Browser \(trimmed)"
             cell.selectionStyle = .none
         case 1:
             cell.textLabel?.text = "Filters".l10n

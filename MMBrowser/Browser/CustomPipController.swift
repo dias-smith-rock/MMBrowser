@@ -76,6 +76,9 @@ final class CustomPipController: NSObject {
     private var suppressPageUserPlayDismissUntil: Date?
     /// Bumps on a real stop so a late cookie callback cannot reopen the float after the user closed it.
     private var startGeneration = 0
+    private var dockGuide: FloatingPlayerDockGuideView?
+    /// Bumps whenever a scheduled guide should be dropped.
+    private var dockGuideAttempt = 0
 
     private override init() {
         super.init()
@@ -364,6 +367,7 @@ final class CustomPipController: NSObject {
     }
 
     func stop(reason: String) {
+        dismissFloatingDockGuide()
         PipProbe.log("customPip.stop", ["reason": reason, "mode": "\(mode)"])
         syncCustomPlayerActiveFlag(false)
         readyTimeoutWorkItem?.cancel()
@@ -537,6 +541,7 @@ final class CustomPipController: NSObject {
         floating.applyRememberedLayout(size: restored.size, frame: restored.frame)
         floatingView = floating
         hostView.bringSubviewToFront(floating)
+        scheduleFloatingDockGuide()
 
         configureSystemPip(playerLayer: floating.playerLayer)
         observePlayer(player)
@@ -555,6 +560,44 @@ final class CustomPipController: NSObject {
             "rewritten": rewrittenPlaylistURL != nil
         ])
         scheduleReadyTimeout()
+    }
+
+    /// Plays the edge-hide animation the first time the floating player is actually visible.
+    private func scheduleFloatingDockGuide() {
+        guard !AppSettings.didShowFloatingDockGuide, dockGuide == nil else { return }
+        dockGuideAttempt += 1
+        let attempt = dockGuideAttempt
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            guard let self, self.dockGuideAttempt == attempt else { return }
+            self.presentFloatingDockGuideIfNeeded()
+        }
+    }
+
+    private func presentFloatingDockGuideIfNeeded() {
+        guard !AppSettings.didShowFloatingDockGuide, dockGuide == nil else { return }
+        guard fullscreenController == nil else { return }
+        if playlistController?.presentingViewController != nil || playlistController?.view.window != nil {
+            return
+        }
+        guard let host = hostView, let floating = floatingView else { return }
+        guard !floating.isHidden, floating.window != nil, !floating.isDocked else { return }
+        guard floating.bounds.width > 40, floating.bounds.height > 40 else { return }
+        AppSettings.didShowFloatingDockGuide = true
+        let guide = FloatingPlayerDockGuideView(player: floating)
+        dockGuide = guide
+        guide.frame = host.bounds
+        guide.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(guide)
+        host.bringSubviewToFront(guide)
+        guide.start { [weak self] in
+            self?.dockGuide = nil
+        }
+    }
+
+    private func dismissFloatingDockGuide() {
+        dockGuideAttempt += 1
+        dockGuide?.dismiss(animated: false)
+        dockGuide = nil
     }
 
     private func observeItemStatus(_ item: AVPlayerItem) {
@@ -1062,6 +1105,7 @@ final class CustomPipController: NSObject {
     }
 
     private func presentPlaylistPlayer() {
+        dismissFloatingDockGuide()
         guard fullscreenController == nil else { return }
         guard let player, let host = hostView?.window?.rootViewController else { return }
         if let page = playlistController, page.presentingViewController != nil || page.view.window != nil {
@@ -1165,6 +1209,7 @@ final class CustomPipController: NSObject {
             if let layer = self.floatingView?.playerLayer {
                 self.configureSystemPip(playerLayer: layer)
             }
+            self.scheduleFloatingDockGuide()
         }
         return page
     }
@@ -1253,6 +1298,7 @@ final class CustomPipController: NSObject {
     }
 
     private func presentFullscreen() {
+        dismissFloatingDockGuide()
         guard let player else { return }
         guard let presenter = fullscreenPresenter() else { return }
         floatingView?.undockIfNeeded()
@@ -1295,6 +1341,7 @@ final class CustomPipController: NSObject {
                 if let layer = self.floatingView?.playerLayer {
                     self.configureSystemPip(playerLayer: layer)
                 }
+                self.scheduleFloatingDockGuide()
             }
             // Ensure browser returns to portrait after landscape fullscreen.
             if self.videoAspect >= 1 {
@@ -1441,6 +1488,7 @@ final class CustomPipController: NSObject {
         if let hostView, let floatingView {
             hostView.bringSubviewToFront(floatingView)
         }
+        scheduleFloatingDockGuide()
         seek(to: seconds) { [weak self] in
             self?.playAtCurrentRate()
             self?.mode = .custom
@@ -1779,6 +1827,7 @@ extension CustomPipController: AVPictureInPictureControllerDelegate {
         Task { @MainActor in
             PipProbe.log("customPip.system.fail", ["error": error.localizedDescription])
             self.floatingView?.isHidden = false
+            self.scheduleFloatingDockGuide()
             self.mode = .custom
             self.player?.play()
             self.isHandoffInProgress = false

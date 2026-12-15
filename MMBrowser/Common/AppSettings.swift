@@ -303,6 +303,12 @@ enum AppSettings {
         set { d.set(newValue, forKey: "tip.addressBarSwipe.done") }
     }
 
+    /// One-time animation: swipe the floating player to either screen edge to hide it.
+    static var didShowFloatingDockGuide: Bool {
+        get { d.bool(forKey: "tip.floatingDock.done") }
+        set { d.set(newValue, forKey: "tip.floatingDock.done") }
+    }
+
     /// One-time Feature Highlights sheet after first-run Spaces intro (**new users only**).
     static var didShowFeatureHighlights: Bool {
         get { d.bool(forKey: "onboarding.featureHighlights.v1") }

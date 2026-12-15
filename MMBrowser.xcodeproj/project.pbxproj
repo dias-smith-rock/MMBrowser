@@ -111,6 +111,7 @@
 		CBUB00BF01010101010101 /* ChromeBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBUB00FR01010101010101 /* ChromeBubbleView.swift */; };
 		CPIP00BF01010101010101 /* CustomPipController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CPIP00FR01010101010101 /* CustomPipController.swift */; };
 		CPIP00BF01010101010102 /* CustomPipFloatingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CPIP00FR01010101010102 /* CustomPipFloatingView.swift */; };
+		CPIP00BF01010101010105 /* FloatingPlayerDockGuideView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CPIP00FR01010101010105 /* FloatingPlayerDockGuideView.swift */; };
 		CPIP00BF01010101010103 /* CustomPipFullscreenViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CPIP00FR01010101010103 /* CustomPipFullscreenViewController.swift */; };
 		CPIP00BF01010101010104 /* CustomPipPlaylistPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CPIP00FR01010101010104 /* CustomPipPlaylistPlayerViewController.swift */; };
 		D3661C4AA0D146418D7F93D4 /* ContainerIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35D2C88512564D378DA73926 /* ContainerIdentity.swift */; };
@@ -331,6 +332,7 @@
 		CC9060F5CC154E999671AEF7 /* TabNavigationHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabNavigationHistory.swift; sourceTree = "<group>"; };
 		CPIP00FR01010101010101 /* CustomPipController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomPipController.swift; sourceTree = "<group>"; };
 		CPIP00FR01010101010102 /* CustomPipFloatingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomPipFloatingView.swift; sourceTree = "<group>"; };
+		CPIP00FR01010101010105 /* FloatingPlayerDockGuideView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingPlayerDockGuideView.swift; sourceTree = "<group>"; };
 		CPIP00FR01010101010103 /* CustomPipFullscreenViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomPipFullscreenViewController.swift; sourceTree = "<group>"; };
 		CPIP00FR01010101010104 /* CustomPipPlaylistPlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomPipPlaylistPlayerViewController.swift; sourceTree = "<group>"; };
 		D201F70CA9F44BF2B13F17C2 /* OnboardingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingViewController.swift; sourceTree = "<group>"; };
@@ -673,6 +675,7 @@
 				CPIP00FR01010101010103 /* CustomPipFullscreenViewController.swift */,
 				CPIP00FR01010101010104 /* CustomPipPlaylistPlayerViewController.swift */,
 				CPIP00FR01010101010102 /* CustomPipFloatingView.swift */,
+				CPIP00FR01010101010105 /* FloatingPlayerDockGuideView.swift */,
 				CBUB00FR01010101010101 /* ChromeBubbleView.swift */,
 				2F17FA7E6B9649618EC381DB /* MediaPlaybackSupport.swift */,
 				PIP0000202020202020202 /* PipProbe.swift */,
@@ -1082,6 +1085,7 @@
 				CPIP00BF01010101010103 /* CustomPipFullscreenViewController.swift in Sources */,
 				CPIP00BF01010101010104 /* CustomPipPlaylistPlayerViewController.swift in Sources */,
 				CPIP00BF01010101010102 /* CustomPipFloatingView.swift in Sources */,
+				CPIP00BF01010101010105 /* FloatingPlayerDockGuideView.swift in Sources */,
 				CBUB00BF01010101010101 /* ChromeBubbleView.swift in Sources */,
 				09FB7CC9808A4DD0A7C8E3AC /* MediaPlaybackSupport.swift in Sources */,
 				PIP0000101010101010101 /* PipProbe.swift in Sources */,

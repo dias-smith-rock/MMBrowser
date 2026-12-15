@@ -233,7 +233,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case .about:
             switch AboutRow(rawValue: indexPath.row)! {
             case .version:
-                return hubCell(tableView, title: "X Browser".l10n, detail: "1.0", symbol: "info.circle", disclosure: false)
+                return versionCell(tableView)
             case .filters:
                 return hubCell(tableView, title: "Filters".l10n, detail: FilterUpdateManager.shared.statusSummary, symbol: "line.3.horizontal.decrease.circle")
             case .privacyPolicy:
@@ -338,6 +338,33 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
     }
 
     // MARK: - Helpers
+
+    /// Marketing version only, such as 1.1.0. The build number stays hidden.
+    private static var marketingVersion: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        return version?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    private func versionCell(_ tableView: UITableView) -> UITableViewCell {
+        let cell = hubCell(
+            tableView,
+            title: "X Browser".l10n,
+            detail: nil,
+            symbol: "info.circle",
+            disclosure: false
+        )
+        let version = Self.marketingVersion
+        guard !version.isEmpty else { return cell }
+        let label = UILabel()
+        label.text = version
+        label.font = .preferredFont(forTextStyle: .body)
+        label.textColor = BrowserTheme.textSecondary
+        label.sizeToFit()
+        cell.accessoryView = label
+        let name = cell.textLabel?.text ?? "X Browser"
+        cell.accessibilityLabel = "\(name) \(version)"
+        return cell
+    }
 
     private func hubCell(
         _ tableView: UITableView,

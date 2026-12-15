@@ -831,10 +831,19 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
             updated.title = title
         }
         updated.author = Self.clean(saved.artist ?? "")
-        if let thumbnail = saved.thumbnailURL {
+        if let thumbnail = saved.thumbnailURL, Self.thumbnailIsLoadable(thumbnail) {
             updated.thumbnailURL = thumbnail
         }
         return updated
+    }
+
+    /// A missing custom cover must not wipe the YouTube poster.
+    private static func thumbnailIsLoadable(_ url: URL) -> Bool {
+        if url.isFileURL {
+            return FileManager.default.fileExists(atPath: url.path)
+        }
+        let scheme = url.scheme?.lowercased() ?? ""
+        return scheme == "https" || scheme == "http"
     }
 
     private func refreshSavedMetadata() {
@@ -1011,7 +1020,7 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         return (preferredHeaderTitle(), artist, artwork)
     }
 
-    private static func youtubePosterURL(for videoId: String) -> URL? {
+    fileprivate static func youtubePosterURL(for videoId: String) -> URL? {
         guard videoId.count >= 6 else { return nil }
         return URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg")
     }
@@ -1565,7 +1574,8 @@ private final class PlaylistTrackCell: UITableViewCell {
         contentView.backgroundColor = isCurrent ? UIColor(white: 0.14, alpha: 1) : .black
         nameLabel.textColor = isCurrent ? highlight : .white
         setSaved(saved)
-        loadThumbnail(track.thumbnailURL)
+        let poster = CustomPipPlaylistPlayerViewController.youtubePosterURL(for: track.videoId)
+        loadThumbnail(track.thumbnailURL, fallback: poster)
     }
 
     func setSaved(_ saved: Bool) {
@@ -1578,20 +1588,49 @@ private final class PlaylistTrackCell: UITableViewCell {
         )
     }
 
-    private func loadThumbnail(_ url: URL?) {
-        thumbnailURL = url
+    private func loadThumbnail(_ url: URL?, fallback: URL?) {
+        let primary = url ?? fallback
+        thumbnailURL = primary
         thumbView.image = nil
-        guard let url else { return }
-        if let cached = Self.imageCache.object(forKey: url as NSURL) {
-            thumbView.image = cached
+        guard let primary else { return }
+        if let image = Self.cachedOrFileImage(primary) {
+            thumbView.image = image
             return
         }
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let data, let image = UIImage(data: data) else { return }
-            Self.imageCache.setObject(image, forKey: url as NSURL)
+        Self.fetchImage(primary) { [weak self] image in
+            guard let self, self.thumbnailURL == primary else { return }
+            if let image {
+                self.thumbView.image = image
+                return
+            }
+            guard let fallback, fallback != primary else { return }
+            self.thumbnailURL = fallback
+            if let fileImage = Self.cachedOrFileImage(fallback) {
+                self.thumbView.image = fileImage
+                return
+            }
+            Self.fetchImage(fallback) { [weak self] image in
+                guard let self, self.thumbnailURL == fallback, let image else { return }
+                self.thumbView.image = image
+            }
+        }
+    }
+
+    private static func cachedOrFileImage(_ url: URL) -> UIImage? {
+        if let cached = imageCache.object(forKey: url as NSURL) { return cached }
+        guard url.isFileURL, let image = UIImage(contentsOfFile: url.path) else { return nil }
+        imageCache.setObject(image, forKey: url as NSURL)
+        return image
+    }
+
+    private static func fetchImage(_ url: URL, completion: @escaping (UIImage?) -> Void) {
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            let image = data.flatMap { UIImage(data: $0) }
+            if let image {
+                imageCache.setObject(image, forKey: url as NSURL)
+            }
             DispatchQueue.main.async {
-                guard self?.thumbnailURL == url else { return }
-                self?.thumbView.image = image
+                completion(image)
             }
         }.resume()
     }
