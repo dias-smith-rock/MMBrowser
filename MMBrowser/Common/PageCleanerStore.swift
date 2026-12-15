@@ -200,6 +200,21 @@ final class PageCleanerStore {
         return victims.count
     }
 
+    /// Drops saved rules for `url` whose selector is in `selectors`.
+    /// Used when a stored hide rule now matches the page shell.
+    @discardableResult
+    func remove(matching url: URL, selectors: Set<String>) -> Int {
+        let wanted = Set(selectors.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        guard !wanted.isEmpty else { return 0 }
+        let victims = rules(matching: url).filter { wanted.contains($0.selector) }
+        guard !victims.isEmpty else { return 0 }
+        let ids = Set(victims.map(\.id))
+        victims.forEach { Self.deletePreview($0.previewFileName) }
+        items.removeAll { ids.contains($0.id) }
+        save()
+        return victims.count
+    }
+
     func removeAll() {
         guard !items.isEmpty else { return }
         items.forEach { Self.deletePreview($0.previewFileName) }

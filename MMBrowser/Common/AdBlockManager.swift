@@ -160,9 +160,10 @@ final class AdBlockManager {
 
     private func currentFingerprint() -> String {
         let f = FilterUpdateManager.shared
-        // v4: Meta first-party documents exempt from network blocks (except pure pixels)
-        // + cosmetic unless-domain on Meta hosts. Fixes m.facebook.com white/slow boot.
-        return "v4-\(f.manifestVersion)-\(f.networkDomains.count)-\(f.cosmeticSelectors.count)"
+        // v5: Narrow video cosmetic selectors; VideoAdShield no longer strips player shells.
+        // Meta first-party documents exempt from network blocks (except pure pixels)
+        // + cosmetic unless-domain on Meta hosts.
+        return "v5-\(f.manifestVersion)-\(f.networkDomains.count)-\(f.cosmeticSelectors.count)"
     }
 
     /// Document hosts where Meta first-party apps must not be content-blocked.
@@ -185,7 +186,15 @@ final class AdBlockManager {
             let isPurePixel =
                 lowered.contains("facebook.com/tr")
                 || lowered.hasPrefix("pixel.facebook")
+            let isMetaBootstrap =
+                lowered == "connect.facebook.net"
+                || lowered.hasSuffix(".connect.facebook.net")
+                || lowered == "ep2.facebook.com"
+                || lowered == "an.facebook.com"
             if !isPurePixel {
+                unless.formUnion(metaFirstPartyDocumentDomains)
+            }
+            if isMetaBootstrap {
                 unless.formUnion(metaFirstPartyDocumentDomains)
             }
             if !unless.isEmpty {
@@ -453,7 +462,7 @@ enum FacebookSponsoredShield {
       } catch (e) { return; }
 
       var LABELS = {
-        'sponsored': 1, 'ad': 1, '赞助内容': 1, '贊助': 1, '贊助內容': 1,
+        'sponsored': 1, '赞助内容': 1, '贊助': 1, '贊助內容': 1,
         'gesponsert': 1, 'gesponsord': 1, 'sponsorisé': 1, 'sponsorise': 1,
         'sponsorisée': 1, 'patrocinado': 1, 'patrocinada': 1, 'publicidad': 1,
         'sponsorizzata': 1, 'anzeige': 1, 'bersponsor': 1, 'スポンサー': 1,

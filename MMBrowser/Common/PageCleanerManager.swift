@@ -14,13 +14,12 @@ enum PageCleanerManager {
         guard let url = url, url.host != nil else { return }
         let rules = PageCleanerStore.shared.rules(matching: url)
         let hideSelectors = rules.filter { $0.action == .hide }.map(\.selector)
-        let css: String
-        if hideSelectors.isEmpty {
-            css = ""
-        } else {
-            let unique = Array(NSOrderedSet(array: hideSelectors)) as? [String] ?? hideSelectors
-            css = unique.map { "\($0)\(hideCSSSuffix)" }.joined()
-        }
+        let unique = Array(NSOrderedSet(array: hideSelectors)) as? [String] ?? hideSelectors
+        let selectorsJSON: String = {
+            guard let data = try? JSONSerialization.data(withJSONObject: unique, options: []),
+                  let text = String(data: data, encoding: .utf8) else { return "[]" }
+            return text
+        }()
 
         let editsJSON: String = {
             let pairs: [[String: String]] = rules.compactMap { rule in
@@ -35,32 +34,109 @@ enum PageCleanerManager {
         let js = """
         (function() {
           var id = '\(styleID)';
-          var css = \(jsonString(css));
+          var suffix = \(jsonString(hideCSSSuffix));
+          var selectors = \(selectorsJSON);
           var edits = \(editsJSON);
-          var s = document.getElementById(id);
-          if (!css) {
-            if (s && s.parentNode) s.parentNode.removeChild(s);
-          } else {
+          window.__mmCleanerSelectors = selectors || [];
+
+          function isPageShell(el) {
+            if (!el || el.nodeType !== 1) return true;
+            var tag = (el.tagName || '').toLowerCase();
+            if (tag === 'html' || tag === 'body' || tag === 'head') return true;
+            var nodeId = el.id || '';
+            if (nodeId === 'root' || nodeId === 'app' || nodeId === 'mount_0_0' || nodeId.indexOf('mount_') === 0) return true;
+            var role = (el.getAttribute('role') || '').toLowerCase();
+            if (role === 'main' || role === 'feed' || role === 'application') return true;
+            try {
+              if (el.querySelector('[role="main"], [role="feed"], #mount_0_0, #root')) return true;
+            } catch (eShell) {}
+            var rect = el.getBoundingClientRect();
+            var vw = window.innerWidth || 1;
+            var vh = window.innerHeight || 1;
+            if (rect.width >= vw * 0.9 && rect.height >= vh * 0.8) return true;
+            return false;
+          }
+
+          function selectorBlanksPage(sel) {
+            var nodes;
+            try { nodes = document.querySelectorAll(sel); } catch (e) { return true; }
+            if (!nodes || !nodes.length) return false;
+            if (nodes.length > 8) return true;
+            for (var i = 0; i < nodes.length; i++) {
+              if (isPageShell(nodes[i])) return true;
+            }
+            return false;
+          }
+
+          function hideElement(el) {
+            el.style.setProperty('display', 'none', 'important');
+            el.style.setProperty('visibility', 'hidden', 'important');
+            el.style.setProperty('pointer-events', 'none', 'important');
+            el.setAttribute('hidden', '');
+            el.setAttribute('data-mm-cleaned', '1');
+          }
+
+          function releaseElement(el) {
+            el.removeAttribute('data-mm-cleaned');
+            el.removeAttribute('hidden');
+            el.style.removeProperty('display');
+            el.style.removeProperty('visibility');
+            el.style.removeProperty('pointer-events');
+          }
+
+          function applyHides() {
+            var list = window.__mmCleanerSelectors || [];
+            var s = document.getElementById(id);
+            if (!list.length) {
+              if (s && s.parentNode) s.parentNode.removeChild(s);
+              try { document.querySelectorAll('[data-mm-cleaned]').forEach(releaseElement); } catch (e0) {}
+              return;
+            }
             if (!s) {
               s = document.createElement('style');
               s.id = id;
               (document.documentElement || document.head).appendChild(s);
             }
-            s.textContent = css;
-            // Re-hide matching nodes that sites force visible again.
+            var kept = [];
+            var skipped = [];
+            for (var i = 0; i < list.length; i++) {
+              var sel = list[i];
+              if (!sel) continue;
+              if (selectorBlanksPage(sel)) {
+                skipped.push(sel);
+                try { document.querySelectorAll(sel).forEach(releaseElement); } catch (e1) {}
+              } else {
+                kept.push(sel);
+                try { document.querySelectorAll(sel).forEach(hideElement); } catch (e2) {}
+              }
+            }
+            s.textContent = kept.map(function(sel) { return sel + suffix; }).join('');
+            if (!skipped.length) return;
+            var key = skipped.slice().sort().join('\\n');
+            if (window.__mmCleanerShellKey === key) return;
+            window.__mmCleanerShellKey = key;
             try {
-              css.split('}').forEach(function(chunk) {
-                var idx = chunk.indexOf('{');
-                if (idx <= 0) return;
-                var sel = chunk.slice(0, idx).trim();
-                if (!sel) return;
-                document.querySelectorAll(sel).forEach(function(el) {
-                  el.style.setProperty('display', 'none', 'important');
-                  el.setAttribute('hidden', '');
-                  el.setAttribute('data-mm-cleaned', '1');
-                });
-              });
-            } catch (e) {}
+              if (window.webkit && webkit.messageHandlers && webkit.messageHandlers.mmPageCleaner) {
+                webkit.messageHandlers.mmPageCleaner.postMessage({ type: 'shell', selectors: skipped });
+              }
+            } catch (e3) {}
+          }
+
+          applyHides();
+          setTimeout(applyHides, 50);
+          setTimeout(applyHides, 300);
+          setTimeout(applyHides, 1000);
+          if (selectors.length && !window.__mmCleanerShellObs) {
+            window.__mmCleanerShellObs = new MutationObserver(function() {
+              if (window.__mmCleanerShellTimer) return;
+              window.__mmCleanerShellTimer = setTimeout(function() {
+                window.__mmCleanerShellTimer = null;
+                applyHides();
+              }, 200);
+            });
+            try {
+              window.__mmCleanerShellObs.observe(document.documentElement, { childList: true, subtree: true });
+            } catch (e4) {}
           }
 
           function applyText(el, next) {
@@ -500,6 +576,24 @@ enum PageCleanerManager {
         } catch (e) { return false; }
       }
 
+      function isPageShell(el) {
+        if (!el || el.nodeType !== 1) return true;
+        var tag = (el.tagName || '').toLowerCase();
+        if (tag === 'html' || tag === 'body' || tag === 'head') return true;
+        var nodeId = el.id || '';
+        if (nodeId === 'root' || nodeId === 'app' || nodeId === 'mount_0_0' || nodeId.indexOf('mount_') === 0) return true;
+        var role = (el.getAttribute('role') || '').toLowerCase();
+        if (role === 'main' || role === 'feed' || role === 'application') return true;
+        try {
+          if (el.querySelector('[role="main"], [role="feed"], #mount_0_0, #root')) return true;
+        } catch (eShell) {}
+        var rect = el.getBoundingClientRect();
+        var vw = window.innerWidth || 1;
+        var vh = window.innerHeight || 1;
+        if (rect.width >= vw * 0.9 && rect.height >= vh * 0.8) return true;
+        return false;
+      }
+
       function buildSelector(el) {
         if (!el || el.nodeType !== 1) return '';
         var tag = (el.tagName || '').toLowerCase();
@@ -623,14 +717,18 @@ enum PageCleanerManager {
         var del = document.createElement('button');
         del.id = BTN_ID;
         del.type = 'button';
-        del.textContent = 'Delete';
-        del.addEventListener('click', function(e) {
-          e.preventDefault();
-          e.stopPropagation();
-          e.stopImmediatePropagation();
-          if (!selected) return;
-          var target = selected;
-          var selector = buildSelector(target);
+          del.textContent = 'Delete';
+          del.addEventListener('click', function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            if (!selected) return;
+            var target = selected;
+            if (isPageShell(target)) {
+              post({ type: 'tooLarge' });
+              return;
+            }
+            var selector = buildSelector(target);
           var rect = target.getBoundingClientRect();
           var vw = Math.max(window.innerWidth || 1, 1);
           var vh = Math.max(window.innerHeight || 1, 1);

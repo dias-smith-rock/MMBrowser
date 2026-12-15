@@ -1004,7 +1004,12 @@ final class CustomPipController: NSObject {
 
     private func isYouTubePlaybackPage() -> Bool {
         let host = webController?.webView?.url?.host?.lowercased() ?? ""
-        return host.contains("youtube") || host == "youtu.be" || host.contains("youtube-nocookie")
+        if host.contains("youtube") || host == "youtu.be" || host.contains("youtube-nocookie") {
+            return true
+        }
+        // Playback continues after the tab leaves YouTube; the stream host still identifies it.
+        let streamHost = streamURL?.host?.lowercased() ?? ""
+        return streamHost.contains("googlevideo")
     }
 
     private func refreshFloatingMySongButton() {

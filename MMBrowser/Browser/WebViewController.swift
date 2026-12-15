@@ -108,6 +108,10 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     )
 
     /// Forces YouTube back to a sane mobile viewport if something widened it.
+    /// YouTube's own viewport uses `viewport-fit=cover` and pins `ytm-header` / the
+    /// mobile top bar at `top: 0` without consuming `safe-area-inset-top`, so the
+    /// search header draws under the status bar and Dynamic Island. `--mm-yt-safe-top`
+    /// is the overlap in pixels, measured from the web view's window position.
     private static let youtubeViewportFixScript = """
     (function() {
       var h = (location.hostname || '').toLowerCase();
@@ -126,6 +130,36 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
       }
       var clamp = document.getElementById('mm-overflow-clamp');
       if (clamp && clamp.parentNode) clamp.parentNode.removeChild(clamp);
+      if (!document.getElementById('mm-yt-safe-top')) {
+        var style = document.createElement('style');
+        style.id = 'mm-yt-safe-top';
+        style.textContent = [
+          'ytm-header, ytm-header-bar, ytm-mobile-topbar-renderer {',
+          '  padding-top: var(--mm-yt-safe-top, 0px) !important;',
+          '}',
+          'ytm-app::before {',
+          '  content: "";',
+          '  display: block;',
+          '  height: var(--mm-yt-safe-top, 0px);',
+          '  pointer-events: none;',
+          '}',
+          'ytm-app .player-container:not(.header-in-player) {',
+          '  top: calc(48px + var(--mm-yt-safe-top, 0px));',
+          '}'
+        ].join('\\n');
+        (document.head || document.documentElement).appendChild(style);
+      }
+      var nativeTop = Math.max(0, Math.round(Number(window.__mmYtSafeTop) || 0));
+      var envTop = 0;
+      try {
+        var probe = document.createElement('div');
+        probe.style.cssText = 'position:fixed;top:0;height:env(safe-area-inset-top,0px);width:0;visibility:hidden;pointer-events:none';
+        document.documentElement.appendChild(probe);
+        envTop = probe.getBoundingClientRect().height || 0;
+        probe.parentNode.removeChild(probe);
+      } catch (e) {}
+      var inset = Math.max(nativeTop, Math.round(envTop));
+      document.documentElement.style.setProperty('--mm-yt-safe-top', inset + 'px');
     })();
     """
 
@@ -298,6 +332,8 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     private var didSetupWebView = false
     /// YouTube Dark / Shorts / AdShield / YT viewport — installed before first YT document load.
     private var didInstallYouTubeScripts = false
+    /// Last status-bar overlap (points) applied to the YouTube top bar. -1 forces a refresh.
+    private var appliedYouTubeSafeTop: CGFloat = -1
     /// Click capture that resolves a tapped song/video before the watch page opens.
     private var didInstallYouTubeLinkPlayScript = false
     private var youtubeNativePlayerObserver: NSObjectProtocol?
@@ -721,9 +757,46 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             handlePageCleanerDelete(body: body, selector: selector, webView: webView)
         case "reset":
             handlePageCleanerReset(webView: webView)
+        case "tooLarge":
+            Toast.show("That element is too large to hide", from: self)
+        case "shell":
+            handlePageCleanerShell(body: body)
         default:
             break
         }
+    }
+
+    private var didToastCleanerShell = false
+
+    /// A saved hide rule now matches the page shell. Skip it in the page script, then offer to delete it.
+    private func handlePageCleanerShell(body: [String: Any]) {
+        let selectors = (body["selectors"] as? [String])?.filter { !$0.isEmpty } ?? []
+        guard !selectors.isEmpty, !didToastCleanerShell else { return }
+        didToastCleanerShell = true
+        Toast.show(
+            "A saved Web Editor rule was hiding this page.",
+            from: self,
+            actionTitle: "Remove",
+            action: { [weak self] in
+                self?.removeBlankingCleanerRules(selectors)
+            },
+            duration: 5
+        )
+    }
+
+    private func removeBlankingCleanerRules(_ selectors: [String]) {
+        guard let webView, let url = webView.url else { return }
+        let removed = PageCleanerStore.shared.remove(matching: url, selectors: Set(selectors))
+        guard removed > 0 else { return }
+        AppAnalytics.logWebEditorAction(
+            action: "remove_shell",
+            scope: cleanerURLOnly ? "page" : "site",
+            host: AppAnalytics.privacyHost(url),
+            count: removed
+        )
+        didToastCleanerShell = false
+        webView.reload()
+        Toast.show(removed == 1 ? "Rule removed" : "Rules removed", from: self)
     }
 
     private func handlePageCleanerReset(webView: WKWebView) {
@@ -1577,8 +1650,33 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        syncYouTubeSafeTop()
         guard !pipEntryButton.isHidden else { return }
         layoutPipEntryButton()
+    }
+
+    /// How far the web view extends into the status bar / Dynamic Island.
+    /// Fixed YouTube chrome at `top: 0` sits in that band; padding it down clears the clock.
+    private func youtubeStatusBarOverlap() -> CGFloat {
+        guard let webView, let window = webView.window else { return 0 }
+        let originY = webView.convert(CGPoint.zero, to: window).y
+        let safeTop = window.safeAreaInsets.top
+        let statusBar = window.windowScene?.statusBarManager?.statusBarFrame.height ?? 0
+        return max(0, max(safeTop, statusBar) - originY)
+    }
+
+    /// Push YouTube's fixed header below the status bar. No-op on other sites.
+    private func syncYouTubeSafeTop() {
+        guard let webView, YouTubeDarkMode.isYouTube(webView.url) else { return }
+        let overlap = youtubeStatusBarOverlap().rounded()
+        guard abs(overlap - appliedYouTubeSafeTop) > 0.5 else { return }
+        let px = Int(overlap)
+        webView.evaluateJavaScript(
+            "window.__mmYtSafeTop=\(px);document.documentElement.style.setProperty('--mm-yt-safe-top','\(px)px');"
+        ) { [weak self] _, error in
+            guard error == nil else { return }
+            self?.appliedYouTubeSafeTop = overlap
+        }
     }
 
     private func loadPipEntryButtonOriginIfNeeded() {
@@ -4181,6 +4279,8 @@ extension WebViewController: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        appliedYouTubeSafeTop = -1
+        didToastCleanerShell = false
         if PageCleanerManager.shouldApplyEarly(on: webView.url) {
             PageCleanerManager.apply(to: webView, url: webView.url)
         }
@@ -4301,7 +4401,11 @@ extension WebViewController: WKNavigationDelegate {
         // Some sites rewrite viewport after load; re-apply carefully.
         if YouTubeDarkMode.isYouTube(webView.url) {
             refreshPipEntryPolling()
-            webView.evaluateJavaScript(Self.youtubeViewportFixScript, completionHandler: nil)
+            let safeTop = Int(youtubeStatusBarOverlap().rounded())
+            webView.evaluateJavaScript(
+                "window.__mmYtSafeTop=Math.max(Number(window.__mmYtSafeTop)||0,\(safeTop));\n" + Self.youtubeViewportFixScript,
+                completionHandler: nil
+            )
             webView.scrollView.minimumZoomScale = 1
             webView.scrollView.maximumZoomScale = 1
             webView.scrollView.zoomScale = 1

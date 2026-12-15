@@ -284,19 +284,12 @@ final class FilterUpdateManager {
         "iframe[src*=\"tsyndicate\"]",
         "iframe[src*=\"clickadu\"]",
         "iframe[src*=\"trafficfactory\"]",
-        "div[id*=\"ad-overlay\"]",
-        "div[class*=\"ad-overlay\"]",
-        "div[class*=\"video-ads\"]",
-        "div[id*=\"video-ads\"]",
-        "div[class*=\"preroll\"]",
-        "div[class*=\"pre-roll\"]",
+        "div[id^=\"ad-overlay\"][class*=\"vast\"]",
+        "div[class*=\"ad-overlay\"][class*=\"vast\"]",
         ".vast-skip-button",
         ".skip-ad",
-        "#ad-overlay",
-        "#player-ads",
-        ".player-ads",
-        "[data-ad-block]",
-        "div[class*=\"popunder\"]"
+        "[data-ad-block=\"true\"]",
+        "iframe[src*=\"popunder\"]"
     ]
 
     static let defaultCosmeticSelectors: [String] = [

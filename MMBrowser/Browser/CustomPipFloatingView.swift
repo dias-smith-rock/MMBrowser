@@ -424,16 +424,20 @@ final class CustomPipFloatingView: UIView {
     }
 
     private func applySideChromeLayout(style: SideChromeStyle) {
+        // Heart stays on the right edge, vertically centered, in both window sizes.
+        mySongButton.snp.remakeConstraints { make in
+            make.trailing.equalToSuperview().inset(10)
+            make.centerY.equalToSuperview()
+            // remakeConstraints drops the size set inside GlassCircleButton.
+            make.size.equalTo(40)
+        }
+        overlay.bringSubviewToFront(mySongButton)
         switch style {
         case .compact:
-            // Keep mid row for transport only; park speed / heart on the bottom chrome.
+            // Keep mid row for transport only; park speed on the bottom chrome.
             speedButton.snp.remakeConstraints { make in
                 make.leading.equalToSuperview().inset(10)
                 make.centerY.equalTo(fullscreenButton)
-            }
-            mySongButton.snp.remakeConstraints { make in
-                make.trailing.equalToSuperview().inset(10)
-                make.bottom.equalTo(fullscreenButton.snp.top).offset(-8)
             }
             progressPill.snp.remakeConstraints { make in
                 make.leading.equalTo(speedButton.snp.trailing).offset(8)
@@ -444,10 +448,6 @@ final class CustomPipFloatingView: UIView {
         case .roomy:
             speedButton.snp.remakeConstraints { make in
                 make.leading.equalToSuperview().inset(10)
-                make.centerY.equalToSuperview()
-            }
-            mySongButton.snp.remakeConstraints { make in
-                make.trailing.equalToSuperview().inset(10)
                 make.centerY.equalToSuperview()
             }
             progressPill.snp.remakeConstraints { make in
@@ -1214,8 +1214,11 @@ private final class GlassCircleButton: UIControl {
     private var showsOnState = false
     private static let onTint = UIColor(red: 0.98, green: 0.45, blue: 0.09, alpha: 1)
 
+    private let diameter: CGFloat
+
     init(symbol: String, pointSize: CGFloat, diameter: CGFloat = 32) {
         self.pointSize = pointSize
+        self.diameter = diameter
         super.init(frame: .zero)
         isOpaque = false
         backgroundColor = PipChromeStyle.fill
@@ -1239,6 +1242,10 @@ private final class GlassCircleButton: UIControl {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: diameter, height: diameter)
+    }
 
     func setSymbol(_ name: String, pointSize: CGFloat = 16, tint: UIColor? = nil) {
         self.pointSize = pointSize

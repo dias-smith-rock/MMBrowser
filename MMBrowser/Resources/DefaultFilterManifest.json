@@ -122,12 +122,7 @@
     "iframe[src*=\"hilltopads\"]",
     "iframe[src*=\"adsterra\"]",
     "iframe[src*=\"tsyndicate\"]",
-    "div[class*=\"video-ads\"]",
-    "div[class*=\"preroll\"]",
-    "div[class*=\"pre-roll\"]",
     ".vast-skip-button",
-    ".skip-ad",
-    "#ad-overlay",
-    ".player-ads"
+    ".skip-ad"
   ]
 }

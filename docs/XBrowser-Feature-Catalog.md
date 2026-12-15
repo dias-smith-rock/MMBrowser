@@ -76,7 +76,7 @@ Valuable for acquisition, retention, or polish. Listed in full so media, ads, We
 | Feature | Description |
 | --- | --- |
 | **Ad-free product chrome** | X Browser does not monetize with in-app ads (no AdMob-style banners / interstitials / app-open ads in the app UI) on Free or Premium. Optional Premium is App Store subscription or Lifetime one-time purchase. Website marketing leads with this alongside web blocking. |
-| **Block Ads & Trackers** | Blocks ad/tracker network requests and hides common on-page ad banners. Toggle in Settings; address-bar shield reflects protection. Paired on the site with “no in-app ads” as the dual ad-free story. |
+| **Block Ads & Trackers** | Blocks ad/tracker network requests and hides common on-page ad banners. Cosmetic rules avoid known video-player shells; Meta pages keep first-party scripts. Best-effort — some sites may still need per-page allow. Toggle in Settings; address-bar shield reflects protection. Paired on the site with “no in-app ads” as the dual ad-free story. |
 | **Filter Facebook Sponsored** | Settings → Privacy & Security toggle (default on). Best-effort hide of Facebook feed Sponsored / 「赞助内容」 posts (handles scrambled letter spans, SVG labels, and ads/about links). Collapses post cards only — does not hide the feed shell. Fragile if Facebook changes markup. |
 | **Facebook mobile video layout** | Forces a mobile viewport and expands tiny Reels/watch/overlay video stages in WKWebView (including in-feed video viewers). |
 | **Accurate Block Count** | Optional shield badge that counts blocks via a heavier page scan (uses more CPU). |
@@ -103,7 +103,7 @@ Native player used for supported streams (alongside system PiP where applicable)
 | Feature | Description |
 | --- | --- |
 | **Picture in Picture (system)** | System/WK Picture in Picture for supported web video when enabled in Settings. |
-| **Custom floating player** | In-app floating AV player window over the browser (drag, resize/window sizes, dock to screen edge). Remembers last float position and small/large size for the next playback. The first time it appears, an animation shows that swiping left hides it on the left edge and swiping right hides it on the right edge. Shuffle, repeat, and playback speed match the playlist page; shuffle and repeat-all start on. Headphone double-press plays the next song; triple-press plays the previous song. The heart on the overlay adds the current song to My songs and requires Premium. Leaving the app keeps playback going and does not open Picture in Picture. |
+| **Custom floating player** | In-app floating AV player window over the browser (drag, resize/window sizes, dock to screen edge). Remembers last float position and small/large size for the next playback. The first time it appears, an animation shows that swiping left hides it on the left edge and swiping right hides it on the right edge. Shuffle, repeat, and playback speed match the playlist page; shuffle and repeat-all start on. Headphone double-press plays the next song; triple-press plays the previous song. The heart on the right edge of the overlay, vertically centered, adds the current song to My songs and requires Premium. Leaving the app keeps playback going and does not open Picture in Picture. |
 | **Playlist player** | The floating player's top-right control opens a built-in playback page: video on top, shuffle / previous / play / next / repeat, and the playlist from the current page. Album playback lists only that album's songs. Choosing a track keeps playback in the built-in player. Tapping the video shows a control overlay: speed, sleep timer beside speed, full screen, back 10 seconds, previous, play, next, forward 30 seconds, and a scrubber. The minimize button on the video stays visible. The next song is resolved after 10 seconds, and again in the final 30 seconds if that result is expired or about to expire. The current song title uses the current Space theme color. The heart beside the playing song’s title, and the heart on a song row, adds that song to My songs and requires Premium. Shuffle, repeat, and playback speed stay in sync with the floating player and start with shuffle and repeat-all on. |
 | **Floating play / pause** | Play or pause from the floating chrome. |
 | **Skip back / forward 10s** | Rewind or forward about 10 seconds from floating or fullscreen chrome. |
@@ -133,7 +133,7 @@ Native player used for supported streams (alongside system PiP where applicable)
 | **Reset** | Clear Web Editor rules that apply to the current page/site context and reload so the page returns to its original state. |
 | **Rules list** | Open saved Web Editor rules (from the Web Editor title or Settings); preview hide rules when a snapshot exists. |
 | **Single / batch / clear rules** | Swipe-delete one rule, multi-select delete, or clear all rules. |
-| **Reapply on load** | Hide CSS and text edits are reapplied when matching pages load (with short retries for late-rendered DOM). |
+| **Reapply on load** | Hide CSS and text edits are reapplied when matching pages load (with short retries for late-rendered DOM). A saved rule that would hide the page shell, such as a stale Facebook selector blanking the feed, is skipped, and a prompt offers to remove it. |
 
 ### 2.5 Libraries & productivity
 

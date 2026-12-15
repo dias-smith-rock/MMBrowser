@@ -88,15 +88,43 @@ enum VideoAdShield {
         }
       }
 
+      function isMainPlayerAncestor(el) {
+        try {
+          var p = el;
+          for (var d = 0; d < 14 && p; d++) {
+            var id = (p.id || '').toLowerCase();
+            var cls = (p.className || '').toString().toLowerCase();
+            if (id === 'html5video' || id === 'html5video_base' || id === 'video-player-bg' || id === 'video-content') return true;
+            if (id.indexOf('html5video') === 0 || id.indexOf('video-player') === 0) return true;
+            if (cls.indexOf('ignore-popunder') !== -1 || cls.indexOf('video-page') !== -1) return true;
+            p = p.parentElement;
+          }
+        } catch (eA) {}
+        return false;
+      }
+
+      function frameLooksLikeThirdPartyAd(f) {
+        var src = String(f.src || f.getAttribute && f.getAttribute('src') || '').toLowerCase();
+        if (src && AD_HOST_RE.test(src)) return true;
+        var id = String(f.id || '').toLowerCase();
+        var cls = String(f.className || '').toLowerCase();
+        var name = String(f.name || '').toLowerCase();
+        var meta = id + ' ' + cls + ' ' + name;
+        if (AD_HOST_RE.test(meta)) return true;
+        if (src && (/popunder|clickunder|\/ads\/|adserver|vast\.xml|[?&]vast=/i.test(src))) return true;
+        if (/^ad-iframe$|^adiframe$|banner[-_]?ad/i.test(id) || /banner[-_]?ad/.test(cls)) return true;
+        return false;
+      }
+
       function stripAdFrames(root) {
         try {
           var frames = (root || document).querySelectorAll('iframe, embed, object');
           for (var i = 0; i < frames.length; i++) {
             var f = frames[i];
-            var sig = ((f.src || '') + ' ' + (f.id || '') + ' ' + (f.className || '') + ' ' + (f.name || '')).toLowerCase();
-            if (AD_HOST_RE.test(sig) || /vast|popunder|ad-iframe|adiframe|bannerad|video[-_]?ad|preroll/i.test(sig)) {
-              killNode(f);
+            if (isMainPlayerAncestor(f)) {
+              if (!frameLooksLikeThirdPartyAd(f)) continue;
             }
+            if (frameLooksLikeThirdPartyAd(f)) killNode(f);
           }
         } catch (e5) {}
       }
