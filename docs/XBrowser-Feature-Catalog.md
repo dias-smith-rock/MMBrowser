@@ -127,6 +127,7 @@ Native player used for supported streams (alongside system PiP where applicable)
 | --- | --- |
 | **Web Editor mode** | Enter pick mode from the rich menu (“Web Editor”) to customize the current page. Address bar and toolbar hide; the Web Editor bar floats and can be dragged freely. |
 | **This site / This page scope** | Choose whether new hide/edit rules apply to the whole site or only the current page URL. |
+| **Rule lifetime** | On the Web Editor bar, choose how long new hide and edit rules stay in effect: 1, 6, 12, or 24 hours, 3 or 7 days, or until removed. The choice is remembered. When the time is up the rule is deleted automatically, including while that page is still open. |
 | **Element pick & highlight** | Tap page elements to select the smallest practical text/control under the finger (not always the whole row). Native button/link actions are blocked while picking so Edit/Delete can run safely. |
 | **Delete (hide element)** | Hide the selected element and save a persistent hide rule (session-only in Private). |
 | **Edit text** | Change the selected element’s visible text; saves a persistent edit rule (session-only in Private) and reapplies on later loads. |

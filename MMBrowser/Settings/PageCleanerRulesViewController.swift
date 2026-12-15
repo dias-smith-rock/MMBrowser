@@ -350,14 +350,15 @@ private final class PageCleanerRuleCell: UITableViewCell {
         } else {
             scope = "Entire site"
         }
+        let lifetime = rule.remainingLifetimeText().map { " · \($0)" } ?? ""
         switch rule.action {
         case .hide:
-            detailLabel.text = "Hide · \(scope)"
+            detailLabel.text = "Hide · \(scope)\(lifetime)"
             placeholderIcon.image = UIImage(systemName: "eye.slash")
         case .editText:
             let text = rule.replacementText ?? ""
             let preview = text.isEmpty ? "(empty)" : text
-            detailLabel.text = "Edit · \(preview)\n\(scope)"
+            detailLabel.text = "Edit · \(preview)\n\(scope)\(lifetime)"
             placeholderIcon.image = UIImage(systemName: "pencil")
         }
 

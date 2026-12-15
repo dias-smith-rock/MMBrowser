@@ -62,6 +62,8 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
     private var isPageCleanerActive = false
     /// `nil` when inactive; `false` = this site; `true` = this page only.
     private var cleanerURLOnly: Bool?
+    /// `nil` keeps new rules until removed.
+    private var cleanerLifetimeHours: Int? = AppSettings.webEditorLifetimeHours
     private var blockCount = 0
     private var focusActive = false
 
@@ -69,6 +71,7 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
     private let cleanerTitleButton = UIButton(type: .system)
     private let cleanerSiteChip = UIButton(type: .system)
     private let cleanerPageChip = UIButton(type: .system)
+    private let cleanerLifetimeChip = UIButton(type: .system)
     private let cleanerExitChip = UIButton(type: .system)
     private var cleanerMenuVisible = false
     /// Extra height the host chrome should add while the cleaner bar is open.
@@ -437,10 +440,15 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
 
         configureChip(cleanerSiteChip, title: "This site")
         configureChip(cleanerPageChip, title: "This page")
+        configureChip(cleanerLifetimeChip, title: WebEditorLifetime.chipTitle(hours: cleanerLifetimeHours))
         configureExitChip()
         cleanerSiteChip.addTarget(self, action: #selector(cleanerSiteTapped), for: .touchUpInside)
         cleanerPageChip.addTarget(self, action: #selector(cleanerPageTapped), for: .touchUpInside)
+        cleanerLifetimeChip.addTarget(self, action: #selector(cleanerLifetimeTapped), for: .touchUpInside)
         cleanerExitChip.addTarget(self, action: #selector(cleanerExitTapped), for: .touchUpInside)
+        cleanerLifetimeChip.accessibilityLabel = "How long new rules last"
+        cleanerLifetimeChip.setContentHuggingPriority(.required, for: .horizontal)
+        cleanerLifetimeChip.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         cleanerTitleButton.setTitle("Web Editor".l10n, for: .normal)
         cleanerTitleButton.setTitleColor(BrowserTheme.textSecondary, for: .normal)
@@ -458,7 +466,7 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
         modeChips.alignment = .fill
         modeChips.distribution = .fillEqually
 
-        let chips = UIStackView(arrangedSubviews: [modeChips, cleanerExitChip])
+        let chips = UIStackView(arrangedSubviews: [modeChips, cleanerLifetimeChip, cleanerExitChip])
         chips.axis = .horizontal
         chips.spacing = 6
         chips.alignment = .center
@@ -484,6 +492,9 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
         }
         cleanerPageChip.snp.makeConstraints { make in
             make.height.equalTo(cleanerSiteChip)
+        }
+        cleanerLifetimeChip.snp.makeConstraints { make in
+            make.height.equalTo(34)
         }
         cleanerExitChip.snp.makeConstraints { make in
             make.height.equalTo(34)
@@ -806,6 +817,8 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
         let wasActive = isPageCleanerActive
         isPageCleanerActive = active
         if active {
+            cleanerLifetimeHours = AppSettings.webEditorLifetimeHours
+            cleanerLifetimeChip.setTitle(WebEditorLifetime.chipTitle(hours: cleanerLifetimeHours), for: .normal)
             if cleanerURLOnly == nil {
                 cleanerURLOnly = false
             }
@@ -1198,6 +1211,52 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
         delegate?.addressBarDidChoosePageCleaner(urlOnly: true)
     }
 
+    @objc private func cleanerLifetimeTapped() {
+        let sheet = UIAlertController(
+            title: "How long should new rules last?",
+            message: nil,
+            preferredStyle: .actionSheet
+        )
+        let choices: [(String, Int?)] = [
+            ("1 hour", 1),
+            ("6 hours", 6),
+            ("12 hours", 12),
+            ("24 hours", 24),
+            ("3 days", 72),
+            ("7 days", 168),
+            ("Until I remove them", nil)
+        ]
+        for (title, hours) in choices {
+            let selected = cleanerLifetimeHours == hours
+            sheet.addAction(UIAlertAction(title: selected ? "\(title) ✓" : title, style: .default) { [weak self] _ in
+                self?.applyCleanerLifetime(hours)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel".l10n, style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = cleanerLifetimeChip
+            pop.sourceRect = cleanerLifetimeChip.bounds
+        }
+        guard let presenter = nearestViewController() else { return }
+        presenter.present(sheet, animated: true)
+    }
+
+    private func applyCleanerLifetime(_ hours: Int?) {
+        cleanerLifetimeHours = hours
+        AppSettings.webEditorLifetimeHours = hours
+        cleanerLifetimeChip.setTitle(WebEditorLifetime.chipTitle(hours: hours), for: .normal)
+        updateCleanerChipSelection()
+    }
+
+    private func nearestViewController() -> UIViewController? {
+        var responder: UIResponder? = self
+        while let next = responder?.next {
+            if let controller = next as? UIViewController { return controller }
+            responder = next
+        }
+        return nil
+    }
+
     @objc private func cleanerExitTapped() {
         cleanerURLOnly = nil
         updateCleanerChipSelection()
@@ -1409,6 +1468,7 @@ final class AddressBarView: UIView, UITextFieldDelegate, UIGestureRecognizerDele
         let accent = isPrivateMode ? BrowserTheme.privateAccent : BrowserTheme.chromeBlue
         applyCleanerChipStyle(cleanerSiteChip, selected: isPageCleanerActive && cleanerURLOnly == false, accent: accent)
         applyCleanerChipStyle(cleanerPageChip, selected: isPageCleanerActive && cleanerURLOnly == true, accent: accent)
+        applyCleanerChipStyle(cleanerLifetimeChip, selected: cleanerLifetimeHours != nil, accent: accent)
         applyCleanerChipStyle(cleanerExitChip, selected: false, accent: accent)
     }
 

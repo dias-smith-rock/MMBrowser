@@ -303,6 +303,21 @@ enum AppSettings {
         set { d.set(newValue, forKey: "tip.addressBarSwipe.done") }
     }
 
+    /// Hours a new Web Editor rule stays in effect. `nil` means until the user removes it.
+    static var webEditorLifetimeHours: Int? {
+        get {
+            let hours = d.integer(forKey: "webEditor.lifetimeHours")
+            return hours > 0 ? hours : nil
+        }
+        set {
+            if let newValue, newValue > 0 {
+                d.set(newValue, forKey: "webEditor.lifetimeHours")
+            } else {
+                d.removeObject(forKey: "webEditor.lifetimeHours")
+            }
+        }
+    }
+
     /// One-time animation: swipe the floating player to either screen edge to hide it.
     static var didShowFloatingDockGuide: Bool {
         get { d.bool(forKey: "tip.floatingDock.done") }
