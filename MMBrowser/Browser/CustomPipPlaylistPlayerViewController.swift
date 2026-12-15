@@ -86,6 +86,8 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
     private var isScrubbing = false
     private var knownDuration: TimeInterval = 0
     private var overlayHideWork: DispatchWorkItem?
+    /// The list was reloaded and still needs to bring the current song fully on screen.
+    private var needsScrollToCurrent = false
     private static let speedRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
 
     private static let accent = UIColor(red: 0.98, green: 0.45, blue: 0.09, alpha: 1)
@@ -168,6 +170,11 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         playerLayer.frame = videoContainer.bounds
+        let bottom = view.safeAreaInsets.bottom
+        if tableView.contentInset.bottom != bottom {
+            tableView.contentInset.bottom = bottom
+        }
+        scrollToCurrentIfPossible()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -487,6 +494,8 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         tableView.separatorStyle = .none
         tableView.indicatorStyle = .white
         tableView.rowHeight = 84
+        // The list starts under the song count, so the status-bar inset must not shift the first row.
+        tableView.contentInsetAdjustmentBehavior = .never
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(PlaylistTrackCell.self, forCellReuseIdentifier: PlaylistTrackCell.reuseID)
@@ -1028,9 +1037,30 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
     }
 
     private func scrollToCurrent() {
-        guard let index = currentIndex else { return }
-        let path = IndexPath(row: index, section: 0)
-        tableView.scrollToRow(at: path, at: .middle, animated: false)
+        needsScrollToCurrent = true
+        scrollToCurrentIfPossible()
+    }
+
+    /// Keeps the current song fully on screen. Centering the first song before layout clips it.
+    private func scrollToCurrentIfPossible() {
+        guard needsScrollToCurrent,
+              let index = currentIndex,
+              index < tableView.numberOfRows(inSection: 0)
+        else { return }
+        tableView.layoutIfNeeded()
+        guard tableView.bounds.height > 1 else { return }
+        let inset = tableView.adjustedContentInset
+        let rowRect = tableView.rectForRow(at: IndexPath(row: index, section: 0))
+        guard rowRect.height > 0 else { return }
+        let visibleHeight = tableView.bounds.height - inset.top - inset.bottom
+        guard visibleHeight > 1 else { return }
+        var visibleTop = rowRect.midY - visibleHeight / 2
+        visibleTop = min(visibleTop, rowRect.minY)
+        visibleTop = max(0, visibleTop)
+        let maxVisibleTop = max(0, tableView.contentSize.height - visibleHeight)
+        visibleTop = min(visibleTop, maxVisibleTop)
+        tableView.setContentOffset(CGPoint(x: 0, y: visibleTop - inset.top), animated: false)
+        needsScrollToCurrent = false
     }
 
     private static func clean(_ text: String) -> String {

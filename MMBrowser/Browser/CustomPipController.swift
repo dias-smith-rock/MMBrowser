@@ -204,6 +204,7 @@ final class CustomPipController: NSObject {
         hostView: UIView,
         videoId: String? = nil,
         albumPlaylistId: String? = nil,
+        showsPlaybackPage: Bool = false,
         completion: ((Bool) -> Void)? = nil
     ) -> Bool {
         guard AppSettings.youtubeNativePlayerEnabled || AppSettings.pictureInPictureEnabled else {
@@ -250,6 +251,9 @@ final class CustomPipController: NSObject {
         MediaPlaybackSupport.pauseMediaIfNeeded(in: web.webView, owner: web)
 
         startPlayer(url: url, headers: headers, hostView: hostView)
+        if showsPlaybackPage {
+            presentPlaylistPlayer()
+        }
         PipSession.claim(web)
         PipProbe.log("customPip.resolved.start", [
             "host": url.host ?? "?",
@@ -1084,9 +1088,8 @@ final class CustomPipController: NSObject {
         page.loadViewIfNeeded()
     }
 
-    /// Opens the playback page for an album that just started, instead of leaving the album page up.
-    func presentAlbumPlayer() {
-        guard activeAlbumPlaylistId != nil else { return }
+    /// Opens the playback page over the floating window.
+    func presentPlaybackPage() {
         presentPlaylistPlayer()
     }
 

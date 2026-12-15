@@ -3237,6 +3237,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         overrideVideoId: String? = nil,
         allowMusicHost: Bool = false,
         albumPlaylistId: String? = nil,
+        showsPlaybackPage: Bool = false,
         completion: ((Bool) -> Void)? = nil
     ) {
         guard AppSettings.youtubeNativePlayerEnabled else {
@@ -3310,7 +3311,8 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     web: self,
                     hostView: hostView,
                     videoId: videoId,
-                    albumPlaylistId: albumPlaylistId
+                    albumPlaylistId: albumPlaylistId,
+                    showsPlaybackPage: showsPlaybackPage
                 ) { [weak self] used in
                     self?.finishCustomPlayerAttempt(used, completion: completion)
                 }
@@ -3400,7 +3402,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 CustomPipController.shared.useAlbumPlaylist(albumPlaylistId)
             }
             leaveHeldAlbumPageIfNeeded()
-            CustomPipController.shared.presentAlbumPlayer()
+            CustomPipController.shared.presentPlaybackPage()
             return
         }
         if youtubeNativeResolveInFlightId == videoId {
@@ -3416,7 +3418,8 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             force: true,
             overrideVideoId: videoId,
             allowMusicHost: true,
-            albumPlaylistId: albumPlaylistId
+            albumPlaylistId: albumPlaylistId,
+            showsPlaybackPage: true
         ) { [weak self] used in
             guard let self, self.youtubeLinkPlaybackGeneration == generation else { return }
             self.setYouTubeResolveSpinnerVisible(false)
@@ -3426,9 +3429,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 return
             }
             self.leaveHeldAlbumPageIfNeeded()
-            if albumPlaylistId != nil {
-                CustomPipController.shared.presentAlbumPlayer()
-            }
+            CustomPipController.shared.presentPlaybackPage()
         }
     }
 
