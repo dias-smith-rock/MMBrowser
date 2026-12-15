@@ -14,8 +14,8 @@ final class CustomPipFloatingView: UIView {
     var onPlaybackRate: ((Float) -> Void)?
     var onShuffle: ((Bool) -> Void)?
     var onRepeat: (() -> Void)?
-    /// `nil` turns the sleep timer off; otherwise duration in seconds.
-    var onSleepTimer: ((TimeInterval?) -> Void)?
+    /// Adds or removes the current song from My songs.
+    var onMySong: (() -> Void)?
     var onDockChanged: ((Bool) -> Void)?
 
     private let playerContainer = PlayerContainerView()
@@ -38,8 +38,8 @@ final class CustomPipFloatingView: UIView {
     private let playButton = GlassCircleButton(symbol: "pause.fill", pointSize: 20, diameter: 56)
     private let forwardButton = GlassCircleButton(symbol: "goforward.10", pointSize: 16)
     private let speedButton = GlassSpeedButton()
-    private let sleepButton = GlassSleepButton()
-    private var sleepTimerEndsAt: Date?
+    private let mySongButton = GlassCircleButton(symbol: "heart", pointSize: 16, diameter: 40)
+    private static let mySongRed = UIColor(red: 0.93, green: 0.18, blue: 0.29, alpha: 1)
 
     private let progressPill = GlassPillView()
     private let progressFill = UIView()
@@ -190,13 +190,14 @@ final class CustomPipFloatingView: UIView {
         speedButton.setRate(rate, notify: false)
     }
 
-    func setSleepTimerEndDate(_ endsAt: Date?) {
-        sleepTimerEndsAt = endsAt
-        let remaining = PipSleepTimer.remaining(until: endsAt)
-        sleepButton.setActive(remaining != nil)
-        sleepButton.accessibilityLabel = remaining.map {
-            "Sleep timer, \(PipSleepTimer.remainingLabel(for: $0))"
-        } ?? "Sleep timer"
+    func setMySong(saved: Bool, visible: Bool) {
+        mySongButton.isHidden = !visible
+        mySongButton.setSymbol(
+            saved ? "heart.fill" : "heart",
+            pointSize: 16,
+            tint: saved ? Self.mySongRed : .white
+        )
+        mySongButton.accessibilityLabel = saved ? "Remove from My songs" : "Add to My songs"
     }
 
     // MARK: - Setup
@@ -210,7 +211,7 @@ final class CustomPipFloatingView: UIView {
         forwardButton.accessibilityLabel = "Forward 10 seconds"
         playButton.accessibilityLabel = "Play or pause"
         speedButton.accessibilityLabel = "Playback speed"
-        sleepButton.accessibilityLabel = "Sleep timer"
+        mySongButton.accessibilityLabel = "Add to My songs"
         fullscreenButton.accessibilityLabel = "Full screen"
 
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
@@ -227,10 +228,7 @@ final class CustomPipFloatingView: UIView {
             self?.bumpControls()
             self?.onPlaybackRate?(rate)
         }
-        sleepButton.configure(
-            remainingProvider: { [weak self] in PipSleepTimer.remaining(until: self?.sleepTimerEndsAt) },
-            handler: makeSleepTimerHandler()
-        )
+        mySongButton.addTarget(self, action: #selector(mySongTapped), for: .touchUpInside)
 
         volumeFill.backgroundColor = UIColor.white.withAlphaComponent(0.92)
         volumeFill.layer.cornerRadius = 3
@@ -290,7 +288,7 @@ final class CustomPipFloatingView: UIView {
         overlay.addSubview(playButton)
         overlay.addSubview(forwardButton)
         overlay.addSubview(speedButton)
-        overlay.addSubview(sleepButton)
+        overlay.addSubview(mySongButton)
 
         overlay.addSubview(progressPill)
         progressPill.addSubview(elapsedLabel)
@@ -410,7 +408,7 @@ final class CustomPipFloatingView: UIView {
     }
 
     private func preferredSideChromeStyle() -> SideChromeStyle {
-        // Small float max width is 300; mid-side speed/sleep collide with ±10s there.
+        // Small float max width is 300; mid-side speed/heart collide with ±10s there.
         // Roomy mid-side layout is for the large landscape float only.
         if windowSize == .large, bounds.width >= 320 {
             return .roomy
@@ -428,12 +426,12 @@ final class CustomPipFloatingView: UIView {
     private func applySideChromeLayout(style: SideChromeStyle) {
         switch style {
         case .compact:
-            // Keep mid row for transport only; park speed / sleep on the bottom chrome.
+            // Keep mid row for transport only; park speed / heart on the bottom chrome.
             speedButton.snp.remakeConstraints { make in
                 make.leading.equalToSuperview().inset(10)
                 make.centerY.equalTo(fullscreenButton)
             }
-            sleepButton.snp.remakeConstraints { make in
+            mySongButton.snp.remakeConstraints { make in
                 make.trailing.equalToSuperview().inset(10)
                 make.bottom.equalTo(fullscreenButton.snp.top).offset(-8)
             }
@@ -448,7 +446,7 @@ final class CustomPipFloatingView: UIView {
                 make.leading.equalToSuperview().inset(10)
                 make.centerY.equalToSuperview()
             }
-            sleepButton.snp.remakeConstraints { make in
+            mySongButton.snp.remakeConstraints { make in
                 make.trailing.equalToSuperview().inset(10)
                 make.centerY.equalToSuperview()
             }
@@ -672,51 +670,9 @@ final class CustomPipFloatingView: UIView {
         onFullscreen?()
     }
 
-    private func makeSleepTimerHandler() -> GlassSleepButton.Handler {
-        { [weak self] action in
-            guard let self else { return }
-            self.bumpControls()
-            switch action {
-            case .off:
-                self.onSleepTimer?(nil)
-            case .preset(let minutes):
-                self.onSleepTimer?(TimeInterval(minutes * 60))
-            case .custom:
-                DispatchQueue.main.async { self.presentCustomSleepTimer() }
-            }
-        }
-    }
-
-    private func presentCustomSleepTimer() {
-        guard let presenter = nearestViewController() else { return }
-        let alert = UIAlertController(
-            title: "Custom Sleep Timer",
-            message: "Enter minutes until playback pauses.",
-            preferredStyle: .alert
-        )
-        alert.addTextField { field in
-            field.keyboardType = .numberPad
-            field.placeholder = "Minutes"
-            field.textAlignment = .center
-        }
-        alert.addAction(UIAlertAction(title: "Cancel".l10n, style: .cancel))
-        alert.addAction(UIAlertAction(title: "Start", style: .default) { [weak self, weak alert] _ in
-            guard let self else { return }
-            let raw = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard let minutes = Int(raw), minutes > 0 else { return }
-            let clamped = min(minutes, PipSleepTimer.maxCustomMinutes)
-            self.onSleepTimer?(TimeInterval(clamped * 60))
-        })
-        presenter.present(alert, animated: true)
-    }
-
-    private func nearestViewController() -> UIViewController? {
-        var responder: UIResponder? = self
-        while let current = responder {
-            if let vc = current as? UIViewController { return vc }
-            responder = current.next
-        }
-        return window?.rootViewController
+    @objc private func mySongTapped() {
+        bumpControls()
+        onMySong?()
     }
 
     @objc private func edgeTabTapped() {
@@ -1174,87 +1130,6 @@ private final class GlassPillView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// Circular sleep-timer control — tap opens duration menu.
-private final class GlassSleepButton: UIButton {
-    enum Action {
-        case off
-        case preset(minutes: Int)
-        case custom
-    }
-
-    typealias Handler = (Action) -> Void
-    private let diameter: CGFloat
-
-    init(diameter: CGFloat = 40) {
-        self.diameter = diameter
-        super.init(frame: .zero)
-        isOpaque = false
-        var config = UIButton.Configuration.plain()
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
-        config.baseForegroundColor = .white
-        configuration = config
-        backgroundColor = PipChromeStyle.fill
-        clipsToBounds = true
-        layer.cornerRadius = diameter / 2
-        tintColor = .white
-        // Keep a true circle — title/image must not stretch width.
-        setContentCompressionResistancePriority(.required, for: .horizontal)
-        setContentHuggingPriority(.required, for: .horizontal)
-        setContentCompressionResistancePriority(.required, for: .vertical)
-        setContentHuggingPriority(.required, for: .vertical)
-        snp.makeConstraints { make in
-            make.width.height.equalTo(diameter)
-        }
-        showsMenuAsPrimaryAction = true
-        setActive(false)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        layer.cornerRadius = min(bounds.width, bounds.height) / 2
-    }
-
-    func setActive(_ active: Bool) {
-        let name = active ? "moon.zzz.fill" : "moon.zzz"
-        // Fit moon.zzz inside the circle with padding from contentInsets.
-        let pointSize = max(15, diameter * 0.40)
-        var config = configuration ?? .plain()
-        config.image = UIImage(
-            systemName: name,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
-        )
-        config.baseForegroundColor = .white
-        configuration = config
-    }
-
-    func configure(remainingProvider: @escaping () -> TimeInterval?, handler: @escaping Handler) {
-        menu = UIMenu(children: [
-            UIDeferredMenuElement.uncached { completion in
-                completion(Self.makeActions(remaining: remainingProvider(), handler: handler))
-            }
-        ])
-    }
-
-    private static func makeActions(remaining: TimeInterval?, handler: @escaping Handler) -> [UIMenuElement] {
-        var items: [UIMenuElement] = []
-        if let remaining {
-            items.append(UIAction(
-                title: "Turn Off · \(PipSleepTimer.remainingLabel(for: remaining))",
-                attributes: .destructive
-            ) { _ in handler(.off) })
-        }
-        for preset in PipSleepTimer.presets {
-            items.append(UIAction(title: preset.title) { _ in
-                handler(.preset(minutes: preset.minutes))
-            })
-        }
-        items.append(UIAction(title: "Custom…") { _ in handler(.custom) })
-        return items
-    }
-}
-
 /// Circular speed control — tap opens rate menu.
 private final class GlassSpeedButton: UIButton {
     static let rates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
@@ -1365,12 +1240,12 @@ private final class GlassCircleButton: UIControl {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func setSymbol(_ name: String, pointSize: CGFloat = 16) {
+    func setSymbol(_ name: String, pointSize: CGFloat = 16, tint: UIColor? = nil) {
         self.pointSize = pointSize
         let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .bold)
         iconView.image = UIImage(systemName: name, withConfiguration: config)?
             .withRenderingMode(.alwaysTemplate)
-        iconView.tintColor = showsOnState ? Self.onTint : .white
+        iconView.tintColor = tint ?? (showsOnState ? Self.onTint : .white)
     }
 
     var isOn: Bool { showsOnState }

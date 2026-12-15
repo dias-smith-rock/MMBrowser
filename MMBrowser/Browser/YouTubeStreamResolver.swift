@@ -482,8 +482,8 @@ enum YouTubeLinkPlayback {
 
     private static let scriptSource = """
     (function(){
-      if (window.__mmYTLinkPlayV3) return;
-      window.__mmYTLinkPlayV3 = true;
+      if (window.__mmYTLinkPlayV4) return;
+      window.__mmYTLinkPlayV4 = true;
       if (typeof window.__mmYTNativePlay !== 'boolean') window.__mmYTNativePlay = false;
       function youtubeURL(href) {
         try { return new URL(href, location.href); } catch (e) { return null; }
@@ -526,15 +526,17 @@ enum YouTubeLinkPlayback {
       }
       var lastClaim = 0;
       var lastKey = '';
+      var MOVE_PX = 12;
+      var gesture = { tracking: false, x: 0, y: 0, moved: false };
       function cancelTap(e) {
         e.preventDefault();
         try { e.stopImmediatePropagation(); } catch (err) { try { e.stopPropagation(); } catch (err2) {} }
       }
-      function claimTap(e) {
-        if (!window.__mmYTNativePlay) return;
-        if (!e.isTrusted) return;
-        if (e.button && e.button !== 0) return;
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      function noteMove(x, y) {
+        if (!gesture.tracking || gesture.moved) return;
+        if (Math.abs(x - gesture.x) > MOVE_PX || Math.abs(y - gesture.y) > MOVE_PX) gesture.moved = true;
+      }
+      function linkTarget(e) {
         var path = e.composedPath ? e.composedPath() : [e.target];
         var href = null;
         var id = null;
@@ -554,10 +556,57 @@ enum YouTubeLinkPlayback {
         }
         if (!id && href) id = videoIdFromURL(href);
         if (!album && href) album = albumListFromURL(href);
-        if (!id && !album) return;
-        if (id && id === videoIdFromURL(location.href) && !album) return;
-        if (e.type === 'pointerdown' && !album) return;
+        if (!id && !album) return null;
+        if (id && id === videoIdFromURL(location.href) && !album) return null;
+        return { href: href, id: id, album: album };
+      }
+      function claimTap(e) {
+        if (!window.__mmYTNativePlay) return;
+        if (e.type === 'pointerdown') {
+          if (!e.isTrusted || (e.button && e.button !== 0)) return;
+          gesture.tracking = true;
+          gesture.moved = false;
+          gesture.x = e.clientX;
+          gesture.y = e.clientY;
+          return;
+        }
+        if (e.type === 'pointermove') {
+          noteMove(e.clientX, e.clientY);
+          return;
+        }
+        if (e.type === 'touchmove') {
+          var t = e.touches && e.touches[0];
+          if (t) noteMove(t.clientX, t.clientY);
+          return;
+        }
+        if (e.type === 'pointercancel' || e.type === 'touchcancel') {
+          gesture.moved = true;
+          gesture.tracking = false;
+          return;
+        }
+        if (!e.isTrusted) return;
+        if (e.button && e.button !== 0) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        var scrolled = gesture.moved;
+        var target = linkTarget(e);
+        if (e.type === 'click') {
+          gesture.tracking = false;
+          gesture.moved = false;
+        }
+        if (!target) return;
+        // A drag that ends on a song must not play or open that song.
+        // preventDefault only on click so the scroll itself keeps its momentum.
+        if (scrolled) {
+          if (e.type === 'click') cancelTap(e);
+          else {
+            try { e.stopImmediatePropagation(); } catch (err4) { try { e.stopPropagation(); } catch (err5) {} }
+          }
+          return;
+        }
         cancelTap(e);
+        var id = target.id;
+        var album = target.album;
+        var href = target.href;
         var key = (album || '') + '|' + (id || '');
         var now = Date.now();
         if (key === lastKey && now - lastClaim < 800) return;
@@ -576,16 +625,30 @@ enum YouTubeLinkPlayback {
           });
         } catch (err3) {}
       }
-      document.addEventListener('pointerdown', claimTap, true);
+      document.addEventListener('pointerdown', claimTap, { capture: true, passive: true });
+      document.addEventListener('pointermove', claimTap, { capture: true, passive: true });
+      document.addEventListener('touchmove', claimTap, { capture: true, passive: true });
+      document.addEventListener('pointercancel', claimTap, true);
+      document.addEventListener('touchcancel', claimTap, true);
       document.addEventListener('pointerup', claimTap, true);
+      document.addEventListener('touchend', claimTap, true);
       document.addEventListener('click', claimTap, true);
+      window.addEventListener('scroll', function() {
+        if (gesture.tracking) gesture.moved = true;
+      }, true);
       // Album cards often navigate with history.pushState instead of a real link.
+      function scrolledVideoNavigation(url) {
+        if (!gesture.moved || !url) return false;
+        var id = videoIdFromURL(String(url));
+        return !!(id && id !== videoIdFromURL(location.href));
+      }
       function claimAlbumNavigation(url) {
         if (!window.__mmYTNativePlay || !url) return false;
         var u = youtubeURL(String(url));
         if (!u || !isYouTubeHost(u.hostname)) return false;
         var list = u.searchParams.get('list') || '';
         if (list.indexOf('OLAK') !== 0 || list.length < 12) return false;
+        if (gesture.moved) return true;
         var id = videoIdFromURL(u.href) || '';
         var here = youtubeURL(location.href);
         var hereList = here ? (here.searchParams.get('list') || '') : '';
@@ -607,11 +670,11 @@ enum YouTubeLinkPlayback {
       var nativePush = history.pushState;
       var nativeReplace = history.replaceState;
       history.pushState = function(state, title, url) {
-        if (url && claimAlbumNavigation(url)) return;
+        if (url && (scrolledVideoNavigation(url) || claimAlbumNavigation(url))) return;
         return nativePush.apply(history, arguments);
       };
       history.replaceState = function(state, title, url) {
-        if (url && claimAlbumNavigation(url)) return;
+        if (url && (scrolledVideoNavigation(url) || claimAlbumNavigation(url))) return;
         return nativeReplace.apply(history, arguments);
       };
     })();

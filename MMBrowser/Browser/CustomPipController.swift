@@ -97,6 +97,16 @@ final class CustomPipController: NSObject {
             name: UIApplication.didBecomeActiveNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(mySongsDidChange),
+            name: .mySongsDidChange,
+            object: nil
+        )
+    }
+
+    @objc private func mySongsDidChange() {
+        refreshFloatingMySongButton()
     }
 
     /// Returns `true` when a custom-player attempt is in progress (result via `completion`).
@@ -513,10 +523,10 @@ final class CustomPipController: NSObject {
         }
         floating.setShuffleOn(shuffleOn)
         floating.setRepeatMode(playlistRepeatMode)
-        floating.onSleepTimer = { [weak self] seconds in
-            self?.setSleepTimer(duration: seconds)
+        floating.onMySong = { [weak self] in
+            self?.toggleFloatingMySong()
         }
-        floating.setSleepTimerEndDate(sleepTimerEndsAt)
+        refreshFloatingMySongButton()
         hostView.addSubview(floating)
         let restored = Self.restoredFloatingFrame(aspect: videoAspect, in: hostView)
         floating.videoAspect = videoAspect
@@ -941,8 +951,93 @@ final class CustomPipController: NSObject {
     }
 
     private func refreshSleepTimerUI() {
-        floatingView?.setSleepTimerEndDate(sleepTimerEndsAt)
+        playlistController?.setSleepTimerEndDate(sleepTimerEndsAt)
         fullscreenController?.setSleepTimerEndDate(sleepTimerEndsAt)
+    }
+
+    private func isYouTubePlaybackPage() -> Bool {
+        let host = webController?.webView?.url?.host?.lowercased() ?? ""
+        return host.contains("youtube") || host == "youtu.be" || host.contains("youtube-nocookie")
+    }
+
+    private func refreshFloatingMySongButton() {
+        guard let floating = floatingView else { return }
+        guard let web = webController,
+              let videoId = activeVideoId, videoId.count >= 6,
+              isYouTubePlaybackPage()
+        else {
+            floating.setMySong(saved: false, visible: false)
+            return
+        }
+        let saved = web.savesLibraryHistory
+            && MySongsStore.shared.contains(containerID: web.libraryContainerID, videoId: videoId)
+        floating.setMySong(saved: saved, visible: true)
+    }
+
+    private func mySongPresenter() -> UIViewController? {
+        if let web = webController, web.view.window != nil { return web }
+        return webController
+    }
+
+    private func toggleFloatingMySong() {
+        guard let web = webController else { return }
+        guard web.savesLibraryHistory else {
+            if let presenter = mySongPresenter() {
+                Toast.show("Not available in Private Browsing", from: presenter)
+            }
+            return
+        }
+        guard let videoId = activeVideoId, videoId.count >= 6, isYouTubePlaybackPage(),
+              let url = URL(string: "https://www.youtube.com/watch?v=\(videoId)") else { return }
+        refreshPlaybackTitle()
+        let containerID = web.libraryContainerID
+        let title = nowPlayingTitle
+        let artist = nowPlayingArtist
+        let thumbnail = currentArtworkURL()
+        if MySongsStore.shared.contains(containerID: containerID, videoId: videoId) {
+            applyFloatingMySongToggle(
+                containerID: containerID,
+                title: title,
+                url: url,
+                videoId: videoId,
+                artist: artist,
+                thumbnail: thumbnail
+            )
+            return
+        }
+        guard let presenter = mySongPresenter() else { return }
+        PremiumCoordinator.ensureCanSaveToMySongs(from: presenter) { [weak self] in
+            self?.applyFloatingMySongToggle(
+                containerID: containerID,
+                title: title,
+                url: url,
+                videoId: videoId,
+                artist: artist,
+                thumbnail: thumbnail
+            )
+        }
+    }
+
+    private func applyFloatingMySongToggle(
+        containerID: UUID,
+        title: String,
+        url: URL,
+        videoId: String,
+        artist: String?,
+        thumbnail: URL?
+    ) {
+        let saved = MySongsStore.shared.toggle(
+            containerID: containerID,
+            title: title,
+            url: url,
+            videoId: videoId,
+            artist: artist,
+            thumbnailURL: thumbnail
+        )
+        refreshFloatingMySongButton()
+        if let presenter = mySongPresenter() {
+            Toast.show(saved ? "Added to My songs" : "Removed from My songs", from: presenter)
+        }
     }
 
     private func seekBy(_ delta: TimeInterval) {
@@ -1040,6 +1135,10 @@ final class CustomPipController: NSObject {
             guard let self, self.fullscreenController == nil else { return }
             self.presentFullscreen()
         }
+        page.onSleepTimer = { [weak self] seconds in
+            self?.setSleepTimer(duration: seconds)
+        }
+        page.setSleepTimerEndDate(sleepTimerEndsAt)
         page.onReplay = { [weak self] in
             self?.seek(to: 0) { [weak self] in
                 self?.playAtCurrentRate()
@@ -1179,7 +1278,6 @@ final class CustomPipController: NSObject {
         full.onDismiss = { [weak self] in
             guard let self else { return }
             self.fullscreenController = nil
-            self.floatingView?.setSleepTimerEndDate(self.sleepTimerEndsAt)
             if self.playlistController?.presentingViewController != nil
                 || self.playlistController?.view.window != nil {
                 self.playlistController?.setVideoLayerAttached(true)
@@ -1548,6 +1646,7 @@ final class CustomPipController: NSObject {
     private func updateNowPlaying(isPlaying: Bool) {
         refreshPlaybackTitle()
         refreshArtworkIfNeeded()
+        refreshFloatingMySongButton()
         publishNowPlaying(isPlaying: isPlaying)
     }
 
@@ -1854,7 +1953,7 @@ private enum XHLSPlayablePlaylist {
     }
 }
 
-/// Shared sleep-timer presets and labels for floating / fullscreen chrome.
+/// Shared sleep-timer presets and labels for the playback page and fullscreen chrome.
 enum PipSleepTimer {
     static let presets: [(title: String, minutes: Int)] = [
         ("10 Minutes", 10),

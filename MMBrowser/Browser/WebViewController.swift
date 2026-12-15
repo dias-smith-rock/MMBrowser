@@ -400,6 +400,11 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     private var authPopup: AuthPopupViewController?
     /// YouTube native player: in-flight resolve + last handed-off video id (dedupe).
     private var youtubeNativeResolveTask: Task<Void, Never>?
+    /// Album track list fetch that happens before the first song is resolved.
+    private var youtubeAlbumResolveTask: Task<Void, Never>?
+    private let youtubeResolveSpinnerPlate = UIView()
+    private let youtubeResolveSpinner = UIActivityIndicatorView(style: .large)
+    private var youtubeResolveSpinnerVisible = false
     private var youtubeNativeLastVideoId: String?
     /// Permalink for the Facebook Reel currently handed to the built-in player.
     private var facebookReelWatchURL: URL?
@@ -3327,14 +3332,61 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         }
     }
 
+    /// Centered spinner so a tap that enters resolve is acknowledged before the player opens.
+    private func installYouTubeResolveSpinnerIfNeeded() {
+        guard youtubeResolveSpinnerPlate.superview == nil else { return }
+        let plate = youtubeResolveSpinnerPlate
+        plate.backgroundColor = UIColor.black.withAlphaComponent(0.72)
+        plate.layer.cornerRadius = 16
+        plate.isUserInteractionEnabled = false
+        plate.isHidden = true
+        plate.accessibilityViewIsModal = false
+        youtubeResolveSpinner.color = .white
+        youtubeResolveSpinner.hidesWhenStopped = true
+        youtubeResolveSpinner.accessibilityLabel = "Loading"
+        plate.addSubview(youtubeResolveSpinner)
+        view.addSubview(plate)
+        plate.snp.makeConstraints { make in
+            make.center.equalToSuperview()
+            make.width.height.equalTo(76)
+        }
+        youtubeResolveSpinner.snp.makeConstraints { make in
+            make.center.equalToSuperview()
+        }
+    }
+
+    private func setYouTubeResolveSpinnerVisible(_ visible: Bool) {
+        guard visible != youtubeResolveSpinnerVisible else { return }
+        youtubeResolveSpinnerVisible = visible
+        installYouTubeResolveSpinnerIfNeeded()
+        let plate = youtubeResolveSpinnerPlate
+        if visible {
+            view.bringSubviewToFront(plate)
+            plate.isHidden = false
+            plate.alpha = 0
+            plate.transform = CGAffineTransform(scaleX: 0.86, y: 0.86)
+            youtubeResolveSpinner.startAnimating()
+            UIView.animate(withDuration: 0.12, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                plate.alpha = 1
+                plate.transform = .identity
+            }
+        } else {
+            plate.isHidden = true
+            plate.alpha = 0
+            youtubeResolveSpinner.stopAnimating()
+        }
+    }
+
     /// A tapped song/video on YouTube. Resolve first; open the watch page only if that fails.
     private func beginYouTubeLinkPlayback(videoId: String, fallbackURL: URL, albumPlaylistId: String? = nil) {
         let videoId = videoId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard videoId.count >= 6 else {
+            setYouTubeResolveSpinnerVisible(false)
             loadYouTubePage(fallbackURL)
             return
         }
         guard AppSettings.youtubeNativePlayerEnabled, YouTubeDarkMode.isYouTube(webView?.url) else {
+            setYouTubeResolveSpinnerVisible(false)
             loadYouTubePage(fallbackURL)
             return
         }
@@ -3343,6 +3395,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             webView?.stopLoading()
         }
         if youtubeNativeLastVideoId == videoId, CustomPipController.shared.isActive {
+            setYouTubeResolveSpinnerVisible(false)
             if let albumPlaylistId {
                 CustomPipController.shared.useAlbumPlaylist(albumPlaylistId)
             }
@@ -3353,6 +3406,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         if youtubeNativeResolveInFlightId == videoId {
             return
         }
+        setYouTubeResolveSpinnerVisible(true)
         youtubeLinkPlaybackGeneration += 1
         let generation = youtubeLinkPlaybackGeneration
         MediaPlaybackSupport.pauseMediaIfNeeded(in: webView, owner: nil)
@@ -3365,6 +3419,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
             albumPlaylistId: albumPlaylistId
         ) { [weak self] used in
             guard let self, self.youtubeLinkPlaybackGeneration == generation else { return }
+            self.setYouTubeResolveSpinnerVisible(false)
             guard used else {
                 self.clearAlbumHold()
                 self.loadYouTubePage(fallbackURL)
@@ -3473,11 +3528,14 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         }
         rememberAlbumPage(playlistId)
         webView?.stopLoading()
+        setYouTubeResolveSpinnerVisible(true)
         PipProbe.log("ytNative.album", ["list": playlistId])
-        Task { @MainActor [weak self] in
+        youtubeAlbumResolveTask?.cancel()
+        youtubeAlbumResolveTask = Task { @MainActor [weak self] in
             let tracks = await YouTubeStreamResolver.albumTracks(playlistId: playlistId)
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             guard let videoId = tracks.first?.videoId else {
+                self.setYouTubeResolveSpinnerVisible(false)
                 self.loadYouTubePage(fallbackURL)
                 return
             }
@@ -4146,6 +4204,9 @@ extension WebViewController: WKNavigationDelegate {
                     self?.leaveHeldAlbumPageIfNeeded()
                 }
             } else if ytId != youtubeNativeLastVideoId && ytId != youtubeNativeResolveInFlightId {
+                youtubeAlbumResolveTask?.cancel()
+                youtubeAlbumResolveTask = nil
+                setYouTubeResolveSpinnerVisible(false)
                 youtubeNativeResolveTask?.cancel()
                 youtubeNativeResolveInFlightId = nil
                 youtubeNativeLastVideoId = nil

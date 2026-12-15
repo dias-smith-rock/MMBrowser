@@ -29,6 +29,8 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
     var onShuffleChange: ((Bool) -> Void)?
     var onRepeatCycle: (() -> Void)?
     var onFullscreen: (() -> Void)?
+    /// `nil` turns the sleep timer off; otherwise duration in seconds.
+    var onSleepTimer: ((TimeInterval?) -> Void)?
     /// Current song title or cover changed. The system Now Playing info reads this.
     var onNowPlayingSnapshotChange: (() -> Void)?
 
@@ -43,6 +45,8 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
     private let minimizeButton = UIButton(type: .system)
     private let videoOverlay = UIView()
     private let speedButton = UIButton(type: .system)
+    private let sleepButton = UIButton(type: .system)
+    private var sleepTimerEndsAt: Date?
     private let fullscreenButton = UIButton(type: .system)
     private let rewind10Button = UIButton(type: .system)
     private let overlayPreviousButton = UIButton(type: .system)
@@ -158,6 +162,7 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
 
     @objc private func mySongsDidChange() {
         refreshSavedMetadata()
+        tableView.reloadData()
     }
 
     override func viewDidLayoutSubviews() {
@@ -314,6 +319,7 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         speedButton.menu = makeSpeedMenu()
         applySpeedTitle()
         speedButton.addTarget(self, action: #selector(overlayInteracted), for: .touchDown)
+        configureSleepButton()
 
         elapsedLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         durationLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
@@ -340,7 +346,7 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         transport.spacing = 8
         transport.distribution = .fill
 
-        [speedButton, fullscreenButton, transport, elapsedLabel, progressSlider, durationLabel].forEach {
+        [sleepButton, speedButton, fullscreenButton, transport, elapsedLabel, progressSlider, durationLabel].forEach {
             videoOverlay.addSubview($0)
         }
         videoContainer.addSubview(minimizeButton)
@@ -358,6 +364,11 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
             make.centerY.equalTo(minimizeButton)
             make.trailing.equalTo(fullscreenButton.snp.leading).offset(-6)
             make.height.equalTo(24)
+        }
+        sleepButton.snp.makeConstraints { make in
+            make.centerY.equalTo(speedButton)
+            make.trailing.equalTo(speedButton.snp.leading).offset(-6)
+            make.width.height.equalTo(26)
         }
         [rewind10Button, overlayPreviousButton, overlayNextButton, forward30Button].forEach { button in
             button.snp.makeConstraints { make in
@@ -666,6 +677,92 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         var config = speedButton.configuration ?? .plain()
         config.title = Self.speedLabel(for: playbackRate)
         speedButton.configuration = config
+    }
+
+    func setSleepTimerEndDate(_ endsAt: Date?) {
+        sleepTimerEndsAt = endsAt
+        applySleepButtonIcon()
+    }
+
+    private func configureSleepButton() {
+        sleepButton.tintColor = .white
+        sleepButton.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        sleepButton.layer.cornerRadius = 13
+        sleepButton.clipsToBounds = true
+        sleepButton.accessibilityLabel = "Sleep timer"
+        sleepButton.showsMenuAsPrimaryAction = true
+        sleepButton.menu = makeSleepTimerMenu()
+        sleepButton.addTarget(self, action: #selector(overlayInteracted), for: .touchDown)
+        applySleepButtonIcon()
+    }
+
+    private func applySleepButtonIcon() {
+        let active = PipSleepTimer.remaining(until: sleepTimerEndsAt) != nil
+        let symbol = active ? "moon.zzz.fill" : "moon.zzz"
+        let config = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        sleepButton.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
+        if let remaining = PipSleepTimer.remaining(until: sleepTimerEndsAt) {
+            sleepButton.accessibilityLabel = "Sleep timer, \(PipSleepTimer.remainingLabel(for: remaining))"
+        } else {
+            sleepButton.accessibilityLabel = "Sleep timer"
+        }
+    }
+
+    private func makeSleepTimerMenu() -> UIMenu {
+        UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.makeSleepTimerActions() ?? [])
+            }
+        ])
+    }
+
+    private func makeSleepTimerActions() -> [UIMenuElement] {
+        var items: [UIMenuElement] = []
+        if let remaining = PipSleepTimer.remaining(until: sleepTimerEndsAt) {
+            items.append(UIAction(
+                title: "Turn Off · \(PipSleepTimer.remainingLabel(for: remaining))",
+                attributes: .destructive
+            ) { [weak self] _ in
+                self?.onSleepTimer?(nil)
+                self?.scheduleOverlayHide()
+            })
+        }
+        for preset in PipSleepTimer.presets {
+            items.append(UIAction(title: preset.title) { [weak self] _ in
+                self?.onSleepTimer?(TimeInterval(preset.minutes * 60))
+                self?.scheduleOverlayHide()
+            })
+        }
+        items.append(UIAction(title: "Custom…") { [weak self] _ in
+            DispatchQueue.main.async { self?.presentCustomSleepTimer() }
+        })
+        return items
+    }
+
+    private func presentCustomSleepTimer() {
+        let alert = UIAlertController(
+            title: "Custom Sleep Timer",
+            message: "Enter minutes until playback pauses.",
+            preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.keyboardType = .numberPad
+            field.placeholder = "Minutes"
+            field.textAlignment = .center
+        }
+        alert.addAction(UIAlertAction(title: "Cancel".l10n, style: .cancel) { [weak self] _ in
+            self?.scheduleOverlayHide()
+        })
+        alert.addAction(UIAlertAction(title: "Start", style: .default) { [weak self, weak alert] _ in
+            guard let self else { return }
+            let raw = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if let minutes = Int(raw), minutes > 0 {
+                let clamped = min(minutes, PipSleepTimer.maxCustomMinutes)
+                self.onSleepTimer?(TimeInterval(clamped * 60))
+            }
+            self.scheduleOverlayHide()
+        })
+        present(alert, animated: true)
     }
 
     private static func speedLabel(for rate: Float) -> String {
