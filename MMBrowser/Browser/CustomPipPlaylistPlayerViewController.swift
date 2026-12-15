@@ -131,6 +131,7 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         super.viewWillAppear(animated)
         playerLayer.player = player
         didNotifyDismiss = false
+        refreshSavedMetadata()
     }
 
     override func viewDidLoad() {
@@ -147,6 +148,16 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         } else {
             loadPlaylist()
         }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(mySongsDidChange),
+            name: .mySongsDidChange,
+            object: nil
+        )
+    }
+
+    @objc private func mySongsDidChange() {
+        refreshSavedMetadata()
     }
 
     override func viewDidLayoutSubviews() {
@@ -329,9 +340,10 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         transport.spacing = 8
         transport.distribution = .fill
 
-        [minimizeButton, speedButton, fullscreenButton, transport, elapsedLabel, progressSlider, durationLabel].forEach {
+        [speedButton, fullscreenButton, transport, elapsedLabel, progressSlider, durationLabel].forEach {
             videoOverlay.addSubview($0)
         }
+        videoContainer.addSubview(minimizeButton)
 
         minimizeButton.snp.makeConstraints { make in
             make.top.leading.equalToSuperview().inset(8)
@@ -400,19 +412,9 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         titleLabel.numberOfLines = 2
         view.addSubview(titleLabel)
 
-        moreButton.tintColor = .white
-        moreButton.accessibilityLabel = "More".l10n
-        moreButton.setImage(
-            UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)),
-            for: .normal
-        )
-        moreButton.showsMenuAsPrimaryAction = true
-        moreButton.menu = UIMenu(children: [
-            UIAction(title: "Minimize".l10n, image: UIImage(systemName: "chevron.down")) { [weak self] _ in
-                self?.minimizeTapped()
-            }
-        ])
+        moreButton.addTarget(self, action: #selector(headerHeartTapped), for: .touchUpInside)
         view.addSubview(moreButton)
+        refreshHeaderHeart()
 
         titleLabel.snp.makeConstraints { make in
             make.top.equalTo(videoContainer.snp.bottom).offset(16)
@@ -698,13 +700,46 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
     }
 
     private func fallbackTrack(id: String) -> Track {
-        Track(
+        applyingSavedMetadata(Track(
             videoId: id,
             title: titleForTrack(videoId: id, scraped: ""),
             author: "",
             durationText: "",
             thumbnailURL: URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg")
-        )
+        ))
+    }
+
+    /// Title, artist, and cover edited in My songs replace the values scraped from YouTube.
+    private func savedSong(for videoId: String) -> MySongItem? {
+        guard savesToMySongs, let libraryContainerID else { return nil }
+        let id = videoId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id.count >= 6 else { return nil }
+        return MySongsStore.shared.items(containerID: libraryContainerID).first { $0.videoId == id }
+    }
+
+    private func applyingSavedMetadata(_ track: Track) -> Track {
+        guard let saved = savedSong(for: track.videoId) else { return track }
+        var updated = track
+        let title = Self.clean(saved.title)
+        if Self.isSongTitle(title, videoId: track.videoId) {
+            updated.title = title
+        }
+        updated.author = Self.clean(saved.artist ?? "")
+        if let thumbnail = saved.thumbnailURL {
+            updated.thumbnailURL = thumbnail
+        }
+        return updated
+    }
+
+    private func refreshSavedMetadata() {
+        let next = tracks.map(applyingSavedMetadata)
+        guard next != tracks else {
+            refreshNowPlayingTitle()
+            return
+        }
+        tracks = next
+        tableView.reloadData()
+        refreshNowPlayingTitle()
     }
 
     /// The playing row uses the resolved song title. Playlist labels such as "YouTube 合辑" are not song names.
@@ -761,13 +796,13 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         for row in rows {
             let id = row.videoId.trimmingCharacters(in: .whitespacesAndNewlines)
             guard id.count >= 6, seen.insert(id).inserted else { continue }
-            parsed.append(Track(
+            parsed.append(applyingSavedMetadata(Track(
                 videoId: id,
                 title: titleForTrack(videoId: id, scraped: row.title),
                 author: Self.clean(row.author),
                 durationText: Self.durationText(row.durationText),
                 thumbnailURL: Self.youtubePosterURL(for: id)
-            ))
+            )))
             if parsed.count >= 100 { break }
         }
         guard !parsed.isEmpty else { return }
@@ -809,13 +844,13 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
             let author = Self.clean((raw["author"] as? String) ?? "")
             let duration = Self.durationText(raw["duration"] as? String)
             let thumb = Self.thumbnailURL(explicit: raw["thumbnail"] as? String, videoId: id)
-            parsed.append(Track(
+            parsed.append(applyingSavedMetadata(Track(
                 videoId: id,
                 title: titleForTrack(videoId: id, scraped: scraped, playingTitle: detailsTitle),
                 author: author,
                 durationText: duration,
                 thumbnailURL: thumb
-            ))
+            )))
             if parsed.count >= 80 { break }
         }
         if let id = currentVideoId, id.count >= 6, !parsed.contains(where: { $0.videoId == id }) {
@@ -835,7 +870,31 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
     /// The line under the video is the song that is playing, not the page or playlist name.
     private func refreshNowPlayingTitle() {
         titleLabel.text = preferredHeaderTitle()
+        refreshHeaderHeart()
         onNowPlayingSnapshotChange?()
+    }
+
+    private func refreshHeaderHeart() {
+        let saved = currentTrack().map(isSaved) ?? false
+        let symbol = saved ? "heart.fill" : "heart"
+        moreButton.tintColor = saved
+            ? UIColor(red: 0.93, green: 0.18, blue: 0.29, alpha: 1)
+            : UIColor.white.withAlphaComponent(0.7)
+        moreButton.accessibilityLabel = saved ? "Remove from My songs" : "Add to My songs"
+        moreButton.setImage(
+            UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)),
+            for: .normal
+        )
+    }
+
+    private func currentTrack() -> Track? {
+        guard let id = currentVideoId, id.count >= 6 else { return nil }
+        return tracks.first(where: { $0.videoId == id })
+    }
+
+    @objc private func headerHeartTapped() {
+        guard let track = currentTrack() else { return }
+        toggleMySong(track, cell: nil)
     }
 
     func nowPlayingSnapshot() -> (title: String, artist: String, artworkURL: URL?) {
@@ -1080,7 +1139,7 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         return MySongsStore.shared.contains(containerID: libraryContainerID, videoId: track.videoId)
     }
 
-    private func toggleMySong(_ track: Track, cell: PlaylistTrackCell) {
+    private func toggleMySong(_ track: Track, cell: PlaylistTrackCell?) {
         guard savesToMySongs, libraryContainerID != nil else {
             Toast.show("Not available in Private Browsing", from: self)
             return
@@ -1091,13 +1150,13 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
             applyMySongToggle(track, url: url, cell: cell)
             return
         }
-        PremiumCoordinator.ensureCanSaveToMySongs(from: self) { [weak self, weak cell] in
-            guard let self, let cell else { return }
+        PremiumCoordinator.ensureCanSaveToMySongs(from: self) { [weak self] in
+            guard let self else { return }
             self.applyMySongToggle(track, url: url, cell: cell)
         }
     }
 
-    private func applyMySongToggle(_ track: Track, url: URL, cell: PlaylistTrackCell) {
+    private func applyMySongToggle(_ track: Track, url: URL, cell: PlaylistTrackCell?) {
         guard let libraryContainerID else { return }
         let saved = MySongsStore.shared.toggle(
             containerID: libraryContainerID,
@@ -1107,7 +1166,13 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
             artist: track.author,
             thumbnailURL: track.thumbnailURL
         )
-        cell.setSaved(saved)
+        cell?.setSaved(saved)
+        if track.videoId == currentVideoId {
+            refreshHeaderHeart()
+            if cell == nil {
+                tableView.reloadData()
+            }
+        }
         Toast.show(saved ? "Added to My songs" : "Removed from My songs", from: self)
     }
 

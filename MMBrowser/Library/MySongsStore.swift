@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 struct MySongItem: Codable, Equatable {
     let id: UUID
@@ -95,15 +95,83 @@ final class MySongsStore {
         return true
     }
 
+    func update(id: UUID, title: String, artist: String, coverImage: UIImage?) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        var item = items[index]
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedTitle.count > 1 {
+            item.title = trimmedTitle
+        }
+        let trimmedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.artist = trimmedArtist.isEmpty ? nil : trimmedArtist
+        if let coverImage, let data = Self.jpegData(from: coverImage) {
+            let file = Self.coverFileURL(for: item.id)
+            try? FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            if let previous = item.thumbnailURL, previous.isFileURL {
+                try? FileManager.default.removeItem(at: previous)
+            }
+            try? data.write(to: file, options: .atomic)
+            item.thumbnailURLString = file.absoluteString
+        }
+        items[index] = item
+        save()
+    }
+
+    func moveToFront(id: UUID) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        let item = items.remove(at: index)
+        items.insert(item, at: 0)
+        save()
+    }
+
+    func moveToBack(id: UUID) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        let item = items.remove(at: index)
+        items.append(item)
+        save()
+    }
+
     func remove(id: UUID) {
+        if let item = items.first(where: { $0.id == id }) {
+            removeCoverFile(for: item)
+        }
         items.removeAll { $0.id == id }
         save()
     }
 
     func clear(containerID: UUID) {
         let resolved = ContainerScope.resolveContainerID(containerID)
+        items.filter { $0.containerID == resolved }.forEach(removeCoverFile)
         items.removeAll { $0.containerID == resolved }
         save()
+    }
+
+    private func removeCoverFile(for item: MySongItem) {
+        guard let url = item.thumbnailURL, url.isFileURL else { return }
+        guard url.lastPathComponent.contains(item.id.uuidString) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private static func coverFileURL(for id: UUID) -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MySongCovers", isDirectory: true)
+        return base.appendingPathComponent("\(id.uuidString)-\(Int(Date().timeIntervalSince1970)).jpg")
+    }
+
+    private static func jpegData(from image: UIImage) -> Data? {
+        let maxSide: CGFloat = 720
+        let size = image.size
+        guard size.width > 1, size.height > 1 else { return nil }
+        let scale = min(1, maxSide / max(size.width, size.height))
+        let target = CGSize(width: floor(size.width * scale), height: floor(size.height * scale))
+        let renderer = UIGraphicsImageRenderer(size: target)
+        let scaled = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        return scaled.jpegData(compressionQuality: 0.85)
     }
 
     private func trim(containerID: UUID) {
@@ -125,5 +193,10 @@ final class MySongsStore {
     private func save() {
         guard let data = try? JSONEncoder().encode(items) else { return }
         defaults.set(data, forKey: key)
+        NotificationCenter.default.post(name: .mySongsDidChange, object: nil)
     }
+}
+
+extension Notification.Name {
+    static let mySongsDidChange = Notification.Name("mmbrowser.mySongsDidChange")
 }
