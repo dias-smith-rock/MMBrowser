@@ -103,6 +103,8 @@
 		C5CC3025D67544A09B52DB05 /* OnboardingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D201F70CA9F44BF2B13F17C2 /* OnboardingViewController.swift */; };
 		C6FE3A5ACA2542BD8010DE3F /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00A238E7FC51408BA0111F44 /* HistoryViewController.swift */; };
 		PHST00BF01010101010101 /* PlaybackHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = PHST00FR01010101010101 /* PlaybackHistoryStore.swift */; };
+		MSNG00BF01010101010101 /* MySongsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = MSNG00FR01010101010101 /* MySongsStore.swift */; };
+		MSNG00BF01010101010102 /* MySongsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = MSNG00FR01010101010102 /* MySongsViewController.swift */; };
 		C718289B0C194FE69766C497 /* YouTubeAdShield.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06A90094244742E9A90F6D53 /* YouTubeAdShield.swift */; };
 		C7D8E9F0A1B2020304050601 /* AddressBarSuggestionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D8E9F0A1B2020304050602 /* AddressBarSuggestionsView.swift */; };
 		C8E41A2B7F6D4A1E9B3C5D70 /* ScreenshotEditorViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7D30F1A6E5C492D8A2B4C61 /* ScreenshotEditorViewController.swift */; };
@@ -225,6 +227,8 @@
 /* Begin PBXFileReference section */
 		00A238E7FC51408BA0111F44 /* HistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryViewController.swift; sourceTree = "<group>"; };
 		PHST00FR01010101010101 /* PlaybackHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackHistoryStore.swift; sourceTree = "<group>"; };
+		MSNG00FR01010101010101 /* MySongsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MySongsStore.swift; sourceTree = "<group>"; };
+		MSNG00FR01010101010102 /* MySongsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MySongsViewController.swift; sourceTree = "<group>"; };
 		021143DE7C6A427AB58BAFF7 /* AccountHealthViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountHealthViewController.swift; sourceTree = "<group>"; };
 		06A90094244742E9A90F6D53 /* YouTubeAdShield.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeAdShield.swift; sourceTree = "<group>"; };
 		0783DF19A0FE4061AF8CB2FF /* FilterUpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterUpdateManager.swift; sourceTree = "<group>"; };
@@ -530,6 +534,8 @@
 				1BEF9DC2EA4A4FECB9B302B7 /* HistoryStore.swift */,
 				00A238E7FC51408BA0111F44 /* HistoryViewController.swift */,
 				PHST00FR01010101010101 /* PlaybackHistoryStore.swift */,
+				MSNG00FR01010101010101 /* MySongsStore.swift */,
+				MSNG00FR01010101010102 /* MySongsViewController.swift */,
 				A7C1E4B29D1046F8A3B1C002 /* WatchLaterStore.swift */,
 				A7C1E4B29D1046F8A3B1C004 /* WatchLaterViewController.swift */,
 				A1B2C3D4E5F6090909090970 /* LibrarySheetViewController.swift */,
@@ -1137,6 +1143,8 @@
 				8AFBF11FF64E4A1DB67FB6B5 /* HistoryStore.swift in Sources */,
 				C6FE3A5ACA2542BD8010DE3F /* HistoryViewController.swift in Sources */,
 				PHST00BF01010101010101 /* PlaybackHistoryStore.swift in Sources */,
+				MSNG00BF01010101010101 /* MySongsStore.swift in Sources */,
+				MSNG00BF01010101010102 /* MySongsViewController.swift in Sources */,
 				A7C1E4B29D1046F8A3B1C001 /* WatchLaterStore.swift in Sources */,
 				A7C1E4B29D1046F8A3B1C003 /* WatchLaterViewController.swift in Sources */,
 				A1B2C3D4E5F6090909090971 /* LibrarySheetViewController.swift in Sources */,

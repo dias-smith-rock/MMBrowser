@@ -72,6 +72,8 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
     private var refreshedNextId: String?
     private var playbackRate: Float
     private let accentColor: UIColor
+    private let libraryContainerID: UUID?
+    private let savesToMySongs: Bool
     private var rateObservation: NSKeyValueObservation?
     private var didNotifyDismiss = false
     private var overlayVisible = false
@@ -91,7 +93,9 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         shuffleOn: Bool = true,
         repeatMode: RepeatMode = .all,
         webView: WKWebView?,
-        accentColor: UIColor
+        accentColor: UIColor,
+        libraryContainerID: UUID?,
+        savesToMySongs: Bool
     ) {
         self.player = player
         self.initialTitle = title
@@ -102,6 +106,8 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         self.repeatMode = repeatMode
         self.sourceWebView = webView
         self.accentColor = accentColor
+        self.libraryContainerID = libraryContainerID
+        self.savesToMySongs = savesToMySongs
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
         modalTransitionStyle = .coverVertical
@@ -995,12 +1001,38 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         cell.configure(
             track: track,
             isCurrent: track.videoId == currentVideoId && !track.videoId.isEmpty,
-            highlight: accentColor
+            highlight: accentColor,
+            saved: isSaved(track)
         )
-        cell.onMore = { [weak self] in
-            self?.play(track)
+        cell.onHeart = { [weak self, weak cell] in
+            guard let self, let cell else { return }
+            self.toggleMySong(track, cell: cell)
         }
         return cell
+    }
+
+    private func isSaved(_ track: Track) -> Bool {
+        guard savesToMySongs, let libraryContainerID else { return false }
+        return MySongsStore.shared.contains(containerID: libraryContainerID, videoId: track.videoId)
+    }
+
+    private func toggleMySong(_ track: Track, cell: PlaylistTrackCell) {
+        guard savesToMySongs, let libraryContainerID else {
+            Toast.show("Not available in Private Browsing", from: self)
+            return
+        }
+        guard track.videoId.count >= 6,
+              let url = URL(string: "https://www.youtube.com/watch?v=\(track.videoId)") else { return }
+        let saved = MySongsStore.shared.toggle(
+            containerID: libraryContainerID,
+            title: track.title,
+            url: url,
+            videoId: track.videoId,
+            artist: track.author,
+            thumbnailURL: track.thumbnailURL
+        )
+        cell.setSaved(saved)
+        Toast.show(saved ? "Added to My songs" : "Removed from My songs", from: self)
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
@@ -1170,7 +1202,8 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
 
 private final class PlaylistTrackCell: UITableViewCell {
     static let reuseID = "PlaylistTrackCell"
-    var onMore: (() -> Void)?
+    var onHeart: (() -> Void)?
+    private static let heartRed = UIColor(red: 0.93, green: 0.18, blue: 0.29, alpha: 1)
 
     private let thumbView = UIImageView()
     private let durationLabel = UILabel()
@@ -1211,12 +1244,12 @@ private final class PlaylistTrackCell: UITableViewCell {
         contentView.addSubview(authorLabel)
 
         moreButton.tintColor = UIColor.white.withAlphaComponent(0.7)
-        moreButton.accessibilityLabel = "More".l10n
+        moreButton.accessibilityLabel = "Add to My songs"
         moreButton.setImage(
-            UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)),
+            UIImage(systemName: "heart", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)),
             for: .normal
         )
-        moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
+        moreButton.addTarget(self, action: #selector(heartTapped), for: .touchUpInside)
         contentView.addSubview(moreButton)
 
         thumbView.snp.makeConstraints { make in
@@ -1252,10 +1285,10 @@ private final class PlaylistTrackCell: UITableViewCell {
         super.prepareForReuse()
         thumbnailURL = nil
         thumbView.image = nil
-        onMore = nil
+        onHeart = nil
     }
 
-    func configure(track: CustomPipPlaylistPlayerViewController.Track, isCurrent: Bool, highlight: UIColor) {
+    func configure(track: CustomPipPlaylistPlayerViewController.Track, isCurrent: Bool, highlight: UIColor, saved: Bool) {
         nameLabel.text = track.title
         authorLabel.text = track.author
         authorLabel.isHidden = track.author.isEmpty
@@ -1263,7 +1296,18 @@ private final class PlaylistTrackCell: UITableViewCell {
         durationLabel.isHidden = track.durationText.isEmpty
         contentView.backgroundColor = isCurrent ? UIColor(white: 0.14, alpha: 1) : .black
         nameLabel.textColor = isCurrent ? highlight : .white
+        setSaved(saved)
         loadThumbnail(track.thumbnailURL)
+    }
+
+    func setSaved(_ saved: Bool) {
+        let symbol = saved ? "heart.fill" : "heart"
+        moreButton.tintColor = saved ? Self.heartRed : UIColor.white.withAlphaComponent(0.7)
+        moreButton.accessibilityLabel = saved ? "Remove from My songs" : "Add to My songs"
+        moreButton.setImage(
+            UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)),
+            for: .normal
+        )
     }
 
     private func loadThumbnail(_ url: URL?) {
@@ -1284,8 +1328,8 @@ private final class PlaylistTrackCell: UITableViewCell {
         }.resume()
     }
 
-    @objc private func moreTapped() {
-        onMore?()
+    @objc private func heartTapped() {
+        onHeart?()
     }
 }
 

@@ -117,6 +117,7 @@ final class PageRichMenuViewController: UIViewController {
 
     private func pageToolItems() -> [(String, String, MenuAction, Bool)] {
         [
+            ("My songs".l10n, "heart.fill", .mySongs, true),
             ("Downloads".l10n, "arrow.down.to.line", .downloads, !context.isIncognito),
             ("Hide Toolbar".l10n, "smallcircle.filled.circle", .hideToolbar, context.hasLoadablePage),
             ("Web Editor".l10n, "wand.and.stars", .pageCleaner, context.hasLoadablePage),

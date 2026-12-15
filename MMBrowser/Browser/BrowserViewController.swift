@@ -2277,6 +2277,25 @@ final class BrowserViewController: UIViewController {
         present(nav, animated: true)
     }
 
+    private func openMySongs() {
+        let containerID = tabManager.selectedTab.flatMap { $0.isIncognito ? nil : $0.containerID }
+            ?? tabManager.resolvedLastActiveContainerID
+        let list = MySongsViewController(containerID: containerID)
+        list.onSelectURL = { [weak self] url in
+            self?.dismiss(animated: true) {
+                self?.openWebpageClosingPreviousTabs(url)
+            }
+        }
+        let nav = UINavigationController(rootViewController: list)
+        nav.overrideUserInterfaceStyle = BrowserTheme.preferredUserInterfaceStyle
+        BrowserTheme.applyNavigationBar(to: nav.navigationBar)
+        if let sheetPC = nav.sheetPresentationController {
+            sheetPC.detents = [.large()]
+            sheetPC.prefersGrabberVisible = true
+        }
+        present(nav, animated: true)
+    }
+
     private func openWatchLater() {
         if tabManager.selectedTab?.isIncognito == true {
             Toast.show("Not available in Private Browsing", from: self)
@@ -3534,6 +3553,8 @@ extension BrowserViewController: MenuViewControllerDelegate {
             openWatchLater()
         case .readingList:
             openReadingList()
+        case .mySongs:
+            openMySongs()
         case .downloads:
             if tabManager.selectedTab?.isIncognito == true {
                 Toast.show("Downloads are disabled in Private Browsing", from: self)
@@ -3722,6 +3743,7 @@ extension BrowserViewController: MenuViewControllerDelegate {
         case .history: return "history"
         case .watchLater: return "watch_later"
         case .readingList: return "reading_list"
+        case .mySongs: return "my_songs"
         case .downloads: return "downloads"
         case .accounts: return "spaces_switcher"
         case .compareAccounts: return nil // logged as split_view

@@ -974,7 +974,9 @@ final class CustomPipController: NSObject {
             shuffleOn: shuffleOn,
             repeatMode: playlistRepeatMode,
             webView: webController?.webView,
-            accentColor: currentSpaceAccentColor()
+            accentColor: currentSpaceAccentColor(),
+            libraryContainerID: webController?.libraryContainerID,
+            savesToMySongs: webController?.savesLibraryHistory ?? false
         )
         page.onTogglePlay = { [weak self] in
             self?.togglePlay()

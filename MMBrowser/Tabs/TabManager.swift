@@ -591,6 +591,7 @@ final class TabManager {
     private func purgeContainerLibraryData(containerID: UUID) {
         HistoryStore.shared.clear(containerID: containerID)
         PlaybackHistoryStore.shared.clear(containerID: containerID)
+        MySongsStore.shared.clear(containerID: containerID)
         BookmarkStore.shared.clear(containerID: containerID)
         NavigationStore.shared.remove(containerID: containerID)
         WatchLaterStore.shared.clear(containerID: containerID)

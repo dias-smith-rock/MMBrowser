@@ -843,7 +843,10 @@ final class TabSwitcherViewController: UIViewController {
         }
         let alert = UIAlertController(
             title: "Delete Space?",
-            message: "“\(container.name)” and all of its tabs will be deleted. The login session for this space will be removed.",
+            message: MySongsStore.shared.appendingDeletionNotice(
+                "“\(container.name)” and all of its tabs will be deleted. The login session for this space will be removed.",
+                containerID: container.id
+            ),
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "Cancel".l10n, style: .cancel))

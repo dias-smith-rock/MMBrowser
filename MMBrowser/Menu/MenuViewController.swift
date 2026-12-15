@@ -2,7 +2,7 @@ import UIKit
 import SnapKit
 
 enum MenuAction: Equatable {
-    case bookmarks, history, watchLater, readingList, downloads, settings, accounts, compareAccounts
+    case bookmarks, history, watchLater, readingList, mySongs, downloads, settings, accounts, compareAccounts
     case reload, newTab, newIncognitoTab, addBookmark, addReadingList
     case readerMode, findInPage, share, userAgent, sharePDF, screenshot, longScreenshot
     case pageCleaner
@@ -73,6 +73,7 @@ final class MenuViewController: UIViewController {
             ("Settings".l10n, "gearshape", .settings),
             ("Split View".l10n, "rectangle.split.1x2", .compareAccounts),
             ("Passwords (Isolated)".l10n, "key", .passwords),
+            ("My songs".l10n, "heart.fill", .mySongs),
             ("Downloads (Shared)", "arrow.down.circle", .downloads),
             ("Bookmarks (Isolated)".l10n, "bookmark", .bookmarks),
             ("History (Isolated)".l10n, "clock", .history),

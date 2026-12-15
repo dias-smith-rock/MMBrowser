@@ -95,7 +95,10 @@ final class ContainerManageViewController: UIViewController {
         }
         let alert = UIAlertController(
             title: "Delete Space?",
-            message: "Tabs in “\(container.name)” will move to another space. Their login session for this space will be removed.",
+            message: MySongsStore.shared.appendingDeletionNotice(
+                "Tabs in “\(container.name)” will move to another space. Their login session for this space will be removed.",
+                containerID: container.id
+            ),
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "Cancel".l10n, style: .cancel))
