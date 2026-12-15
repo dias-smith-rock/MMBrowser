@@ -2053,6 +2053,14 @@ final class BrowserViewController: UIViewController {
             tabManager.selectedTab?.snapshot = nil
         }
 
+        // The page on screen already belongs to this Space, so the switcher
+        // can show its tabs without asking for the Space lock again.
+        if let tab = tabManager.selectedTab,
+           !tab.isIncognito,
+           !AppLockCoordinator.shared.hidesProtectedContent {
+            SpaceLockStore.markUnlocked(tab.containerID)
+        }
+
         let switcher = TabSwitcherViewController(tabManager: tabManager)
         switcher.delegate = self
         switcher.onAccountsChanged = { [weak self] in

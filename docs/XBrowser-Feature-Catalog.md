@@ -33,7 +33,7 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 | --- | --- |
 | **App Lock** | Lock the whole app on launch / after background with PIN, pattern, and optional biometrics. |
 | **Second Lock (decoy / secondary password)** | Alternate App Lock PIN or pattern (must differ from the primary). Unlocking with it opens a decoy session where locked Spaces and lock feature entry points stay completely hidden. |
-| **Space Lock** | PIN/pattern lock for an individual Space. **Premium.** Locked Spaces stay hidden under Second Lock sessions. |
+| **Space Lock** | PIN/pattern lock for an individual Space. **Premium.** Opening the tab switcher from a Space you are already viewing does not ask for that Space's lock again; switching to another locked Space still does. Locked Spaces stay hidden under Second Lock sessions. |
 
 ### 1.3 Essential browsing
 
