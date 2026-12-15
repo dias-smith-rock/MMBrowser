@@ -1017,12 +1017,24 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
     }
 
     private func toggleMySong(_ track: Track, cell: PlaylistTrackCell) {
-        guard savesToMySongs, let libraryContainerID else {
+        guard savesToMySongs, libraryContainerID != nil else {
             Toast.show("Not available in Private Browsing", from: self)
             return
         }
         guard track.videoId.count >= 6,
               let url = URL(string: "https://www.youtube.com/watch?v=\(track.videoId)") else { return }
+        if isSaved(track) {
+            applyMySongToggle(track, url: url, cell: cell)
+            return
+        }
+        PremiumCoordinator.ensureCanSaveToMySongs(from: self) { [weak self, weak cell] in
+            guard let self, let cell else { return }
+            self.applyMySongToggle(track, url: url, cell: cell)
+        }
+    }
+
+    private func applyMySongToggle(_ track: Track, url: URL, cell: PlaylistTrackCell) {
+        guard let libraryContainerID else { return }
         let saved = MySongsStore.shared.toggle(
             containerID: libraryContainerID,
             title: track.title,

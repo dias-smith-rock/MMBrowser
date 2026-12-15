@@ -45,6 +45,18 @@ enum PremiumCoordinator {
         presentPaywall(from: presenter, source: "space_lock")
     }
 
+    /// Saving a song into My songs requires an active Premium subscription.
+    static func ensureCanSaveToMySongs(
+        from presenter: UIViewController,
+        then: @escaping () -> Void
+    ) {
+        if PremiumStore.shared.canSaveToMySongs {
+            then()
+            return
+        }
+        presentPaywall(from: presenter, source: "my_songs")
+    }
+
     /// Cold start: at most once per calendar day for non-subscribers.
     static func presentColdStartIfNeeded(from root: UIViewController?) {
         guard let root else { return }

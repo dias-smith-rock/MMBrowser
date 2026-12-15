@@ -74,6 +74,7 @@ final class MySongsStore {
             save()
             return false
         }
+        guard PremiumStore.canSaveToMySongsSync else { return false }
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedArtist = artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         items.insert(

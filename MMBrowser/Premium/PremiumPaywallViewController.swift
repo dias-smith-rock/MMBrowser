@@ -282,6 +282,11 @@ final class PremiumPaywallViewController: UIViewController {
                 symbol: "lock.fill",
                 title: subscribed ? "Space Lock Unlocked" : "Space Lock".l10n,
                 detail: "Protect any Space with a PIN or pattern. Locked Spaces stay hidden in Second Lock sessions."
+            ),
+            .init(
+                symbol: "heart.fill",
+                title: subscribed ? "My Songs Unlocked" : "My Songs".l10n,
+                detail: "Save songs from the playlist and keep them in My songs."
             )
         ]
     }

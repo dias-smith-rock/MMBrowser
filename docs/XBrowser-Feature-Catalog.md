@@ -6,7 +6,7 @@ YouTube experience and the built-in player remain strong acquisition hooks, not 
 Honest boundary: isolation, blocking, and local locks — not a VPN, not IP anonymity, and not “blocks all trackers” / “ad-free YouTube.”
 
 This document lists **core** vs **non-core** features. Each row is one user-facing capability with a short description.  
-Premium (current): unlimited Spaces + Space Lock, via Yearly/Monthly subscription or Lifetime one-time purchase. Free tier includes up to **3** Spaces.
+Premium (current): unlimited Spaces, Space Lock, and saving songs to My songs, via Yearly/Monthly subscription or Lifetime one-time purchase. Free tier includes up to **3** Spaces.
 
 ---
 
@@ -49,7 +49,7 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 | **Search engines** | Privacy-friendly (DuckDuckGo) and General groups. One-time picker does not change an existing engine until Continue. |
 | **HTTPS First** | Prefer HTTPS navigation by default; no automatic HTTP fallback. |
 | **Site camera & microphone** | Websites can request camera/microphone (e.g. Facebook Take Photo); the system permission prompt is shown. |
-| **My songs** | Save a video or song from the playlist page with the heart on its row (isolated per Space). The menu button before Downloads opens My songs and Play history. Deleting a Space asks for confirmation when that Space still has saved songs. Play history is the same newest-first list as the History page’s Playback tab. |
+| **My songs** | Save a video or song from the playlist page with the heart on its row (isolated per Space). **Saving requires Premium.** The menu button before Downloads opens My songs and Play history. Deleting a Space asks for confirmation when that Space still has saved songs. Play history is the same newest-first list as the History page’s Playback tab. |
 | **Downloads** | App-wide shared download list (not per Space); unavailable in Private Browsing. Open from the page tools menu (Downloads shortcut) or the app menu. |
 | **Home ↔ page Back restore** | After leaving a webpage via Home (or Back-to-Home), Back on the home screen can return to that page tab. |
 | **Back history menu** | Long-press the toolbar Back button to open a popup above the address bar listing pages you can go back to; tap a row to jump there. |
@@ -61,6 +61,7 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 | --- | --- |
 | **Unlimited Spaces** | Remove the free 3-Space limit. |
 | **Space Lock** | Per-Space PIN/pattern protection (see above). |
+| **My songs** | Saving a playlist song with the heart (see above). Opening the list does not require Premium. |
 | **Paywall / trial** | Premium paywall with Yearly / Monthly subscriptions (optional free trial) and Lifetime one-time purchase (`xbrowser.lifetime`); restore purchases; optional cold-start present. |
 | **Debug VIP switch** | Debug builds only. A switch at the bottom of Settings forces Premium on without an App Store purchase. |
 
@@ -103,7 +104,7 @@ Native player used for supported streams (alongside system PiP where applicable)
 | --- | --- |
 | **Picture in Picture (system)** | System/WK Picture in Picture for supported web video when enabled in Settings. |
 | **Custom floating player** | In-app floating AV player window over the browser (drag, resize/window sizes, dock to screen edge). Remembers last float position and small/large size for the next playback. Shuffle, repeat, and playback speed match the playlist page; shuffle and repeat-all start on. |
-| **Playlist player** | The floating player's top-right control opens a built-in playback page: video on top, shuffle / previous / play / next / repeat, and the playlist from the current page. Choosing a track keeps playback in the built-in player. Tapping the video shows a control overlay: minimize, speed, full screen, back 10 seconds, previous, play, next, forward 30 seconds, and a scrubber. The next song is resolved after 10 seconds, and again in the final 30 seconds if that result is expired or about to expire. The current song title uses the current Space theme color. The heart on a song row adds it to My songs. Shuffle, repeat, and playback speed stay in sync with the floating player and start with shuffle and repeat-all on. |
+| **Playlist player** | The floating player's top-right control opens a built-in playback page: video on top, shuffle / previous / play / next / repeat, and the playlist from the current page. Choosing a track keeps playback in the built-in player. Tapping the video shows a control overlay: minimize, speed, full screen, back 10 seconds, previous, play, next, forward 30 seconds, and a scrubber. The next song is resolved after 10 seconds, and again in the final 30 seconds if that result is expired or about to expire. The current song title uses the current Space theme color. The heart on a song row adds it to My songs and requires Premium. Shuffle, repeat, and playback speed stay in sync with the floating player and start with shuffle and repeat-all on. |
 | **Floating play / pause** | Play or pause from the floating chrome. |
 | **Skip back / forward 10s** | Rewind or forward about 10 seconds from floating or fullscreen chrome. |
 | **Playback speed** | Speed menu (e.g. 0.5x–3x, including 0.75 / 1.25 / 1.5) on floating and fullscreen players. |
@@ -204,7 +205,7 @@ Native player used for supported streams (alongside system PiP where applicable)
 
 ## 4. Notes for future Premium expansion
 
-Today only **unlimited Spaces** and **Space Lock** are Premium-gated.  
+Today **unlimited Spaces**, **Space Lock**, and **saving songs to My songs** are Premium-gated.  
 Candidates often discussed for membership later: deeper locks, Web Editor sync/limits, video/player Pro, richer privacy packs.  
 Keep a clear **free “aha” path** (enough Spaces + dual-login demo) so marketing stays honest.
 
@@ -220,7 +221,7 @@ When describing YouTube ad reduction / auto-skip / built-in player publicly:
 When describing the product as ad-free:
 
 - Prefer: *no in-app ads on Free or Premium*, *we don’t sell your browsing data*, *analytics off by default*, *ads and trackers blocked on the web (best-effort)*, *accounts never mix*, *HTTPS First*, *not a VPN*.
-- Keep clear: Free is already ad-free in the product chrome; Premium unlocks Spaces/locks only; website blocking is best-effort; Spaces do not change your IP; YouTube video ads may still appear; optional diagnostics are opt-in, not advertising.
+- Keep clear: Free is already ad-free in the product chrome; Premium unlocks unlimited Spaces, Space Lock, and saving songs to My songs; website blocking is best-effort; Spaces do not change your IP; YouTube video ads may still appear; optional diagnostics are opt-in, not advertising.
 
 ---
 

@@ -50,6 +50,9 @@ final class PremiumStore {
     /// Per-space PIN / pattern lock is a Premium feature.
     var canUseSpaceLock: Bool { isPremiumActive }
 
+    /// Saving a song into My songs is a Premium feature.
+    var canSaveToMySongs: Bool { isPremiumActive }
+
     /// Safe from any thread — reads the cached entitlement flag.
     nonisolated static func canCreateSpaceSync(currentCount: Int) -> Bool {
         UserDefaults.standard.bool(forKey: cacheActiveKey)
@@ -57,6 +60,10 @@ final class PremiumStore {
     }
 
     nonisolated static var canUseSpaceLockSync: Bool {
+        UserDefaults.standard.bool(forKey: cacheActiveKey)
+    }
+
+    nonisolated static var canSaveToMySongsSync: Bool {
         UserDefaults.standard.bool(forKey: cacheActiveKey)
     }
 

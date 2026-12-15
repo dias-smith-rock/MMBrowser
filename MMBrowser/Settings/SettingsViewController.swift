@@ -525,11 +525,11 @@ private final class SettingsPremiumCardCell: UITableViewCell {
 
         if isActive {
             titleLabel.text = "X Browser Premium".l10n
-            bodyLabel.text = "Unlimited Spaces and Space Lock are unlocked on this device.".l10n
+            bodyLabel.text = "Unlimited Spaces, Space Lock, and My songs are unlocked on this device.".l10n
             ctaButton.setTitle("Manage Subscription".l10n, for: .normal)
         } else {
             titleLabel.text = "X Browser Premium".l10n
-            bodyLabel.text = AppL10n.format("Unlock unlimited Spaces and Space Lock. Free includes %d Spaces.".l10n, PremiumStore.freeSpaceLimit)
+            bodyLabel.text = AppL10n.format("Unlock unlimited Spaces, Space Lock, and My songs. Free includes %d Spaces.".l10n, PremiumStore.freeSpaceLimit)
             ctaButton.setTitle("View Plans".l10n, for: .normal)
         }
     }
