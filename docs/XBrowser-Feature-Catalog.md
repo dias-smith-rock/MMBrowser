@@ -127,14 +127,14 @@ Native player used for supported streams (alongside system PiP where applicable)
 | --- | --- |
 | **Web Editor mode** | Enter pick mode from the rich menu (“Web Editor”) to customize the current page. Address bar and toolbar hide; the Web Editor bar floats and can be dragged freely. |
 | **This site / This page scope** | Choose whether new hide/edit rules apply to the whole site or only the current page URL. |
-| **Rule lifetime** | On the Web Editor bar, choose how long new hide and edit rules stay in effect: 1, 6, 12, or 24 hours, 3 or 7 days, or until removed. The choice is remembered. When the time is up the rule is deleted automatically, including while that page is still open. |
 | **Element pick & highlight** | Tap page elements to select the smallest practical text/control under the finger (not always the whole row). Native button/link actions are blocked while picking so Edit/Delete can run safely. |
-| **Delete (hide element)** | Hide the selected element and save a persistent hide rule (session-only in Private). |
-| **Edit text** | Change the selected element’s visible text; saves a persistent edit rule (session-only in Private) and reapplies on later loads. |
+| **Delete (hide element)** | Hide the selected element and save a hide rule for this launch (session-only in Private). |
+| **Edit text** | Change the selected element’s visible text and save an edit rule for this launch (session-only in Private). |
 | **Reset** | Clear Web Editor rules that apply to the current page/site context and reload so the page returns to its original state. |
-| **Rules list** | Open saved Web Editor rules (from the Web Editor title or Settings); preview hide rules when a snapshot exists. |
+| **Rules list** | Open Web Editor rules saved during this launch (from the Web Editor title or Settings); preview hide rules when a snapshot exists. |
 | **Single / batch / clear rules** | Swipe-delete one rule, multi-select delete, or clear all rules. |
-| **Reapply on load** | Hide CSS and text edits are reapplied when matching pages load (with short retries for late-rendered DOM). A saved rule that would hide the page shell, such as a stale Facebook selector blanking the feed, is skipped, and a prompt offers to remove it. |
+| **Cleared on cold launch** | Every Web Editor rule is deleted when the app process starts. Rules stay in effect while the app remains open, including after returning from the background. |
+| **Reapply on load** | Hide CSS and text edits are reapplied when matching pages load during this launch (with short retries for late-rendered DOM). A saved rule that would hide the page shell, such as a stale Facebook selector blanking the feed, is skipped, and a prompt offers to remove it. |
 
 ### 2.5 Libraries & productivity
 

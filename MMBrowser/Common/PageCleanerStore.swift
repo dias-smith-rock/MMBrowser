@@ -20,23 +20,8 @@ struct PageCleanerRule: Codable, Equatable {
     var action: PageCleanerAction
     /// Replacement string when `action == .editText`.
     var replacementText: String?
-    /// `nil` keeps the rule until the user removes it.
-    var expiresAt: Date?
 
     var isURLScoped: Bool { urlString != nil }
-
-    /// Remaining lifetime for the rules list. `nil` when the rule does not expire.
-    func remainingLifetimeText(now: Date = Date()) -> String? {
-        guard let expiresAt else { return nil }
-        let seconds = expiresAt.timeIntervalSince(now)
-        if seconds <= 0 { return "Expired" }
-        let hours = max(1, Int(ceil(seconds / 3600)))
-        if hours < 24 {
-            return hours == 1 ? "1 hour left" : "\(hours) hours left"
-        }
-        let days = max(1, Int(ceil(Double(hours) / 24.0)))
-        return days == 1 ? "1 day left" : "\(days) days left"
-    }
 
     var previewImage: UIImage? {
         guard let previewFileName else { return nil }
@@ -45,7 +30,7 @@ struct PageCleanerRule: Codable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, host, urlString, selector, label, createdAt, previewFileName, action, replacementText, expiresAt
+        case id, host, urlString, selector, label, createdAt, previewFileName, action, replacementText
     }
 
     init(
@@ -57,8 +42,7 @@ struct PageCleanerRule: Codable, Equatable {
         createdAt: Date = Date(),
         previewFileName: String? = nil,
         action: PageCleanerAction = .hide,
-        replacementText: String? = nil,
-        expiresAt: Date? = nil
+        replacementText: String? = nil
     ) {
         self.id = id
         self.host = host
@@ -69,7 +53,6 @@ struct PageCleanerRule: Codable, Equatable {
         self.previewFileName = previewFileName
         self.action = action
         self.replacementText = replacementText
-        self.expiresAt = expiresAt
     }
 
     init(from decoder: Decoder) throws {
@@ -83,50 +66,6 @@ struct PageCleanerRule: Codable, Equatable {
         previewFileName = try c.decodeIfPresent(String.self, forKey: .previewFileName)
         action = try c.decodeIfPresent(PageCleanerAction.self, forKey: .action) ?? .hide
         replacementText = try c.decodeIfPresent(String.self, forKey: .replacementText)
-        expiresAt = try c.decodeIfPresent(Date.self, forKey: .expiresAt)
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(host, forKey: .host)
-        try c.encodeIfPresent(urlString, forKey: .urlString)
-        try c.encode(selector, forKey: .selector)
-        try c.encode(label, forKey: .label)
-        try c.encode(createdAt, forKey: .createdAt)
-        try c.encodeIfPresent(previewFileName, forKey: .previewFileName)
-        try c.encode(action, forKey: .action)
-        try c.encodeIfPresent(replacementText, forKey: .replacementText)
-        try c.encodeIfPresent(expiresAt, forKey: .expiresAt)
-    }
-}
-
-enum WebEditorLifetime {
-    static let presetHours = [1, 6, 12, 24, 72, 168]
-
-    static func chipTitle(hours: Int?) -> String {
-        guard let hours, hours > 0 else { return "Always" }
-        if hours == 1 { return "1h" }
-        if hours == 72 { return "3d" }
-        if hours == 168 { return "7d" }
-        if hours % 24 == 0 { return "\(hours / 24)d" }
-        return "\(hours)h"
-    }
-
-    /// Phrase used in save toasts, such as "24 hours" or "3 days".
-    static func phrase(hours: Int?) -> String? {
-        guard let hours, hours > 0 else { return nil }
-        if hours == 1 { return "1 hour" }
-        if hours % 24 == 0 {
-            let days = hours / 24
-            return days == 1 ? "1 day" : "\(days) days"
-        }
-        return "\(hours) hours"
-    }
-
-    static func expiryDate(hours: Int?, from now: Date = Date()) -> Date? {
-        guard let hours, hours > 0 else { return nil }
-        return now.addingTimeInterval(TimeInterval(hours) * 3600)
     }
 }
 
@@ -136,7 +75,6 @@ final class PageCleanerStore {
     private let key = "mmbrowser.pagecleaner.rules"
     private let defaults = UserDefaults.standard
     private(set) var items: [PageCleanerRule] = []
-    private var expiryTimer: Timer?
 
     static var previewsDirectory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -148,15 +86,12 @@ final class PageCleanerStore {
 
     private init() {
         load()
-        purgeExpired()
-        scheduleExpiryTimer()
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.willEnterForegroundNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.purgeExpired()
-        }
+        // A cold launch starts a new process, so every saved rule is dropped here.
+        // Returning from the background does not create the store again.
+        // No notification: nothing has applied these rules in this process yet.
+        items.forEach { Self.deletePreview($0.previewFileName) }
+        items.removeAll()
+        defaults.removeObject(forKey: key)
     }
 
     static func canonicalURLString(_ url: URL) -> String {
@@ -166,7 +101,6 @@ final class PageCleanerStore {
     }
 
     func rules(matching url: URL) -> [PageCleanerRule] {
-        purgeExpired()
         guard let host = url.host?.lowercased() else { return [] }
         let canon = Self.canonicalURLString(url)
         return items.filter { rule in
@@ -180,7 +114,6 @@ final class PageCleanerStore {
 
     /// Groups rules by host, hosts sorted A→Z, rules newest first.
     func groupedByHost() -> [(host: String, rules: [PageCleanerRule])] {
-        purgeExpired()
         let map = Dictionary(grouping: items, by: { $0.host.lowercased() })
         return map.keys.sorted().map { host in
             let rules = (map[host] ?? []).sorted { $0.createdAt > $1.createdAt }
@@ -196,13 +129,11 @@ final class PageCleanerStore {
         label: String,
         action: PageCleanerAction = .hide,
         replacementText: String? = nil,
-        previewImage: UIImage? = nil,
-        lifetimeHours: Int? = nil
+        previewImage: UIImage? = nil
     ) -> PageCleanerRule? {
         let normalizedHost = host.lowercased()
         let trimmedSelector = selector.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedHost.isEmpty, !trimmedSelector.isEmpty else { return nil }
-        let expiresAt = WebEditorLifetime.expiryDate(hours: lifetimeHours)
 
         if let index = items.firstIndex(where: {
             $0.host.lowercased() == normalizedHost
@@ -210,13 +141,13 @@ final class PageCleanerStore {
                 && $0.selector == trimmedSelector
                 && $0.action == action
         }) {
-            // Same element again: refresh the text and restart the lifetime.
-            if action == .editText {
-                items[index].replacementText = replacementText
-                items[index].label = label.isEmpty ? trimmedSelector : label
+            // Hide rules stay unique; text edits update the stored replacement.
+            if action == .hide {
+                return nil
             }
+            items[index].replacementText = replacementText
+            items[index].label = label.isEmpty ? trimmedSelector : label
             items[index].createdAt = Date()
-            items[index].expiresAt = expiresAt
             let updated = items.remove(at: index)
             items.insert(updated, at: 0)
             save()
@@ -234,8 +165,7 @@ final class PageCleanerStore {
             createdAt: Date(),
             previewFileName: previewFileName,
             action: action,
-            replacementText: replacementText,
-            expiresAt: expiresAt
+            replacementText: replacementText
         )
         items.insert(rule, at: 0)
         save()
@@ -298,41 +228,6 @@ final class PageCleanerStore {
         save()
     }
 
-    /// Drops rules whose chosen lifetime has ended.
-    private func purgeExpired() {
-        let now = Date()
-        let expired = items.filter { rule in
-            guard let expiresAt = rule.expiresAt else { return false }
-            return expiresAt <= now
-        }
-        guard !expired.isEmpty else { return }
-        let ids = Set(expired.map(\.id))
-        expired.forEach { Self.deletePreview($0.previewFileName) }
-        items.removeAll { ids.contains($0.id) }
-        save()
-    }
-
-    /// Arms a one-shot timer for the soonest expiry so the rule is deleted on time.
-    private func scheduleExpiryTimer() {
-        let arm = { [weak self] in
-            guard let self else { return }
-            self.expiryTimer?.invalidate()
-            self.expiryTimer = nil
-            guard let next = self.items.compactMap(\.expiresAt).min() else { return }
-            let delay = max(next.timeIntervalSinceNow, 0.3)
-            let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-                self?.purgeExpired()
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            self.expiryTimer = timer
-        }
-        if Thread.isMainThread {
-            arm()
-        } else {
-            DispatchQueue.main.async(execute: arm)
-        }
-    }
-
     private func load() {
         guard let data = defaults.data(forKey: key),
               let decoded = try? JSONDecoder().decode([PageCleanerRule].self, from: data) else { return }
@@ -343,7 +238,6 @@ final class PageCleanerStore {
         if let data = try? JSONEncoder().encode(items) {
             defaults.set(data, forKey: key)
         }
-        scheduleExpiryTimer()
         NotificationCenter.default.post(name: .pageCleanerRulesChanged, object: nil)
     }
 

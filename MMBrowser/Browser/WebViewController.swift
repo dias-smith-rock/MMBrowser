@@ -799,19 +799,6 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
         Toast.show(removed == 1 ? "Rule removed" : "Rules removed", from: self)
     }
 
-    private func webEditorSaveMessage(siteWide: Bool, edited: Bool) -> String {
-        let base: String
-        if edited {
-            base = siteWide ? "Saved on this site" : "Saved on this page"
-        } else {
-            base = siteWide ? "Hidden on this site" : "Hidden on this page"
-        }
-        if let phrase = WebEditorLifetime.phrase(hours: AppSettings.webEditorLifetimeHours) {
-            return "\(base) for \(phrase)"
-        }
-        return base
-    }
-
     private func handlePageCleanerReset(webView: WKWebView) {
         if let url = webView.url {
             _ = PageCleanerStore.shared.removeRules(matching: url)
@@ -874,15 +861,14 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                 selector: selector,
                 label: ruleLabel,
                 action: .editText,
-                replacementText: next,
-                lifetimeHours: AppSettings.webEditorLifetimeHours
+                replacementText: next
             ) != nil {
                 AppAnalytics.logWebEditorAction(
                     action: "edit",
                     scope: urlString == nil ? "site" : "page",
                     host: AppAnalytics.privacyHost(webView.url)
                 )
-                Toast.show(self.webEditorSaveMessage(siteWide: urlString == nil, edited: true), from: self)
+                Toast.show(urlString == nil ? "Saved on this site until the next launch" : "Saved on this page until the next launch", from: self)
             } else {
                 Toast.show("Text updated", from: self)
             }
@@ -935,15 +921,14 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     urlString: urlString,
                     selector: selector,
                     label: label,
-                    previewImage: preview,
-                    lifetimeHours: AppSettings.webEditorLifetimeHours
+                    previewImage: preview
                 ) != nil {
                     AppAnalytics.logWebEditorAction(
                         action: "delete",
                         scope: urlString == nil ? "site" : "page",
                         host: AppAnalytics.privacyHost(webView.url)
                     )
-                    Toast.show(self.webEditorSaveMessage(siteWide: urlString == nil, edited: false), from: self)
+                    Toast.show(urlString == nil ? "Hidden on this site until the next launch" : "Hidden on this page until the next launch", from: self)
                 } else {
                     Toast.show("Already hidden", from: self)
                 }

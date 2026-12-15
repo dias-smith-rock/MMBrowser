@@ -110,15 +110,6 @@ enum PageCleanerManager {
                 try { document.querySelectorAll(sel).forEach(hideElement); } catch (e2) {}
               }
             }
-            try {
-              document.querySelectorAll('[data-mm-cleaned]').forEach(function(el) {
-                var still = false;
-                for (var k = 0; k < kept.length; k++) {
-                  try { if (el.matches(kept[k])) { still = true; break; } } catch (eMatch) {}
-                }
-                if (!still) releaseElement(el);
-              });
-            } catch (eStale) {}
             s.textContent = kept.map(function(sel) { return sel + suffix; }).join('');
             if (!skipped.length) return;
             var key = skipped.slice().sort().join('\\n');
@@ -187,11 +178,10 @@ enum PageCleanerManager {
           }
 
           function applyEdits() {
+            if (!edits || !edits.length) return;
             if (!window.__mmPageCleanerTextEdits) window.__mmPageCleanerTextEdits = {};
-            var active = {};
-            (edits || []).forEach(function(item) {
+            edits.forEach(function(item) {
               if (!item || !item.selector) return;
-              active[item.selector] = true;
               try {
                 var el = document.querySelector(item.selector);
                 if (!el) return;
@@ -205,18 +195,6 @@ enum PageCleanerManager {
                 applyText(el, item.text == null ? '' : String(item.text));
                 el.setAttribute('data-mm-edited', '1');
               } catch (e3) {}
-            });
-            Object.keys(window.__mmPageCleanerTextEdits).forEach(function(sel) {
-              if (active[sel]) return;
-              try {
-                var edited = document.querySelector(sel);
-                var previous = window.__mmPageCleanerTextEdits[sel];
-                if (edited && previous != null) {
-                  applyText(edited, String(previous));
-                  edited.removeAttribute('data-mm-edited');
-                }
-              } catch (eRestore) {}
-              delete window.__mmPageCleanerTextEdits[sel];
             });
           }
           applyEdits();
