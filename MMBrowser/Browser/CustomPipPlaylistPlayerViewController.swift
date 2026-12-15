@@ -965,6 +965,22 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
         onRepeatCycle?()
     }
 
+    /// Headphone triple-press and the previous button. False when this song stays put.
+    @discardableResult
+    func skipToPreviousTrack() -> Bool {
+        let before = currentVideoId
+        previousTapped()
+        return currentVideoId != before
+    }
+
+    /// Headphone double-press and the next button. False when there is no other song.
+    @discardableResult
+    func skipToNextTrack() -> Bool {
+        guard let track = upcomingTrack(), track.videoId != currentVideoId else { return false }
+        play(track)
+        return true
+    }
+
     @objc private func previousTapped() {
         if shuffleOn {
             while let last = history.popLast() {
@@ -985,8 +1001,7 @@ final class CustomPipPlaylistPlayerViewController: UIViewController, UITableView
     }
 
     @objc private func nextTapped() {
-        guard let track = upcomingTrack() else { return }
-        play(track)
+        _ = skipToNextTrack()
     }
 
     // MARK: - Table

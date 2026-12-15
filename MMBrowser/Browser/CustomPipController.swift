@@ -526,6 +526,7 @@ final class CustomPipController: NSObject {
         playAtCurrentRate()
         mode = .custom
         updateNowPlaying(isPlaying: true)
+        preparePlaylistSession()
         remoteCommandsEnabled(true)
         syncCustomPlayerActiveFlag(true)
         PipProbe.log("customPip.start", [
@@ -965,6 +966,20 @@ final class CustomPipController: NSObject {
             present(page, from: host)
             return
         }
+        guard let page = makePlaylistController(player: player) else { return }
+        playlistController = page
+        present(page, from: host)
+    }
+
+    /// Builds the playlist session and loads its tracks without showing the page.
+    private func preparePlaylistSession() {
+        guard playlistController == nil, let player else { return }
+        guard let page = makePlaylistController(player: player) else { return }
+        playlistController = page
+        page.loadViewIfNeeded()
+    }
+
+    private func makePlaylistController(player: AVPlayer) -> CustomPipPlaylistPlayerViewController? {
         let page = CustomPipPlaylistPlayerViewController(
             player: player,
             title: nowPlayingTitle,
@@ -1024,8 +1039,7 @@ final class CustomPipController: NSObject {
                 self.configureSystemPip(playerLayer: layer)
             }
         }
-        playlistController = page
-        present(page, from: host)
+        return page
     }
 
     private func present(_ page: UIViewController, from host: UIViewController) {
@@ -1354,7 +1368,9 @@ final class CustomPipController: NSObject {
             center.togglePlayPauseCommand,
             center.changePlaybackPositionCommand,
             center.skipForwardCommand,
-            center.skipBackwardCommand
+            center.skipBackwardCommand,
+            center.nextTrackCommand,
+            center.previousTrackCommand
         ]
         commands.forEach {
             $0.removeTarget(nil)
@@ -1393,6 +1409,30 @@ final class CustomPipController: NSObject {
             DispatchQueue.main.async { self?.seekBy(-10) }
             return .success
         }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            DispatchQueue.main.async { self?.remoteNextTrack() }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            DispatchQueue.main.async { self?.remotePreviousTrack() }
+            return .success
+        }
+    }
+
+    /// Headphone double-press: next song, or the current song again when repeat is on.
+    private func remoteNextTrack() {
+        preparePlaylistSession()
+        if playlistController?.skipToNextTrack() == true { return }
+        guard playlistRepeatMode != .off else { return }
+        seek(to: 0) { [weak self] in
+            self?.playAtCurrentRate()
+        }
+    }
+
+    /// Headphone triple-press always goes to the previous song.
+    private func remotePreviousTrack() {
+        preparePlaylistSession()
+        _ = playlistController?.skipToPreviousTrack()
     }
 
     /// Title and cover shown in Control Center, the lock screen, and system PiP.
