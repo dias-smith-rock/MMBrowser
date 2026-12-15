@@ -767,7 +767,7 @@ enum MediaPlaybackSupport {
           }
 
           window.__mmMediaKeepAlive = true;
-          window.__mmMediaScriptVersion = 7;
+          window.__mmMediaScriptVersion = 8;
           window.__mmBackgroundAudio = \(bgFlag);
           if (typeof window.__mmTabInactive === 'undefined') window.__mmTabInactive = false;
 
@@ -2327,11 +2327,34 @@ enum MediaPlaybackSupport {
           var mediaGestureMoved = false;
           var mediaGestureX = 0;
           var mediaGestureY = 0;
-          function noteMediaGestureStart(x, y) {
+          var mediaGestureVideo = null;
+          var lastTapAt = 0;
+          var lastTapVideo = null;
+          var playConfirmToken = 0;
+          function playerVideoFromNode(node) {
+            var el = node && node.nodeType === 1 ? node : null;
+            var depth = 0;
+            while (el && el !== document.body && depth < 8) {
+              if (el.tagName === 'VIDEO') return el;
+              var cls = typeof el.className === 'string' ? el.className : '';
+              if (el.id === 'movie_player' || cls.indexOf('html5-video-player') >= 0) {
+                try { return el.querySelector('video'); } catch (err) { return null; }
+              }
+              var videos = null;
+              try { videos = el.querySelectorAll('video'); } catch (err2) {}
+              if (videos && videos.length === 1) return videos[0];
+              if (videos && videos.length > 1) return null;
+              el = el.parentElement;
+              depth += 1;
+            }
+            return null;
+          }
+          function noteMediaGestureStart(x, y, target) {
             mediaGestureAt = Date.now();
             mediaGestureMoved = false;
             mediaGestureX = x || 0;
             mediaGestureY = y || 0;
+            mediaGestureVideo = playerVideoFromNode(target);
           }
           function noteMediaGestureMove(x, y) {
             if (!mediaGestureAt) return;
@@ -2342,11 +2365,27 @@ enum MediaPlaybackSupport {
           function recentMediaTap() {
             return mediaGestureAt > 0 && !mediaGestureMoved && (Date.now() - mediaGestureAt) < 1000;
           }
+          function confirmedVideoTap(v) {
+            return !!(v && lastTapVideo === v && (Date.now() - lastTapAt) < 800);
+          }
           document.addEventListener('pointerdown', function(e) {
-            noteMediaGestureStart(e.clientX, e.clientY);
+            if (!e.isTrusted) return;
+            noteMediaGestureStart(e.clientX, e.clientY, e.target);
           }, true);
           document.addEventListener('pointermove', function(e) {
             noteMediaGestureMove(e.clientX, e.clientY);
+          }, true);
+          document.addEventListener('pointerup', function(e) {
+            if (!e.isTrusted || !mediaGestureAt) return;
+            if (!mediaGestureMoved && (Date.now() - mediaGestureAt) < 500 && mediaGestureVideo) {
+              lastTapAt = Date.now();
+              lastTapVideo = mediaGestureVideo;
+            }
+            mediaGestureVideo = null;
+          }, true);
+          document.addEventListener('pointercancel', function() {
+            mediaGestureMoved = true;
+            mediaGestureVideo = null;
           }, true);
 
           document.addEventListener('play', function(e) {
@@ -2357,12 +2396,50 @@ enum MediaPlaybackSupport {
               if (isYouTubeMusic()) {
                 exitInvisibleMusicHtmlPip();
               }
-              // A scroll starts YouTube previews with a trusted play event. That is not a tap.
-              var tapped = e.isTrusted && recentMediaTap();
-              if (window.__mmCustomPlayerActive && !tapped) {
-                try { v.pause(); } catch (err) {}
+              // Site autoplay (YouTube previews, up-next) fires a trusted play event.
+              // While the floating player is up, only a finished tap on this video may dismiss it.
+              if (window.__mmCustomPlayerActive) {
+                var gesturePending = mediaGestureVideo === v && !mediaGestureMoved && (Date.now() - mediaGestureAt) < 700;
+                if (gesturePending) {
+                  var token = ++playConfirmToken;
+                  var video = v;
+                  var settled = false;
+                  function finishTap() {
+                    if (settled || token !== playConfirmToken) return;
+                    settled = true;
+                    var tap = !mediaGestureMoved && mediaGestureAt && (Date.now() - mediaGestureAt) < 700 && document.visibilityState === 'visible';
+                    if (!tap) {
+                      try { video.pause(); } catch (err) {}
+                      return;
+                    }
+                    postUserPlay();
+                    retryPlayAfterTakeover(video);
+                  }
+                  function onUp() {
+                    document.removeEventListener('pointerup', onUp, true);
+                    document.removeEventListener('pointercancel', onCancel, true);
+                    setTimeout(finishTap, 0);
+                  }
+                  function onCancel() {
+                    document.removeEventListener('pointerup', onUp, true);
+                    document.removeEventListener('pointercancel', onCancel, true);
+                    mediaGestureMoved = true;
+                    setTimeout(finishTap, 0);
+                  }
+                  document.addEventListener('pointerup', onUp, true);
+                  document.addEventListener('pointercancel', onCancel, true);
+                  setTimeout(finishTap, 700);
+                  return;
+                }
+                if (!confirmedVideoTap(v) || document.visibilityState !== 'visible') {
+                  try { v.pause(); } catch (err) {}
+                  return;
+                }
+                postUserPlay();
+                retryPlayAfterTakeover(v);
                 return;
               }
+              var tapped = e.isTrusted && recentMediaTap();
               // A real tap lets native release the floating player so inline video can take over.
               if (tapped && document.visibilityState === 'visible') {
                 postUserPlay();

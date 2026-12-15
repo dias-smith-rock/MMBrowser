@@ -68,6 +68,7 @@ final class ClearBrowsingDataViewController: UIViewController {
         var kinds: [String] = []
         if historySwitch.isOn {
             HistoryStore.shared.clear()
+            PlaybackHistoryStore.shared.clear()
             kinds.append("history")
         }
         var types = Set<String>()

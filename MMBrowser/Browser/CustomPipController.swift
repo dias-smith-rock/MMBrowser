@@ -29,10 +29,29 @@ final class CustomPipController: NSObject {
     /// width / height; default landscape 16:9 until the item reports a real size.
     private var videoAspect: CGFloat = 16.0 / 9.0
     private var playbackRate: Float = 1.0
+    /// Shared with the playlist page. Both start on.
+    private var shuffleOn = true
+    private var playlistRepeatMode: CustomPipPlaylistPlayerViewController.RepeatMode = .all
     private var timeObserver: Any?
     private var isHandoffInProgress = false
     private var suppressForegroundRestore = false
     private var nowPlayingTitle = "Video"
+    private var nowPlayingArtist: String?
+    private var nowPlayingArtwork: MPMediaItemArtwork?
+    private var artworkJPEG: Data?
+    private var artworkSourceURL: URL?
+    private var artworkFailedURL: URL?
+    private var artworkTask: URLSessionDataTask?
+    /// Song title chosen from the playlist page. Wins over the web page title.
+    private var playbackTitleOverride: String?
+    /// Title of the video the built-in player resolved. The page title is often the playlist name.
+    private var activeSongTitle: String?
+    /// YouTube id of the item the built-in player is actually playing.
+    private var activeVideoId: String?
+    private var playlistSwapGeneration = 0
+    private var isSwappingPlaylistItem = false
+    /// Kept after the page is minimized so shuffle, repeat, and the track list stay with the float.
+    private var playlistController: CustomPipPlaylistPlayerViewController?
     private var streamURL: URL?
     private var streamHeaders: [String: String] = [:]
 
@@ -171,6 +190,7 @@ final class CustomPipController: NSObject {
         headers: [String: String],
         web: WebViewController,
         hostView: UIView,
+        videoId: String? = nil,
         completion: ((Bool) -> Void)? = nil
     ) -> Bool {
         guard AppSettings.youtubeNativePlayerEnabled || AppSettings.pictureInPictureEnabled else {
@@ -194,6 +214,19 @@ final class CustomPipController: NSObject {
         )
         self.streamURL = url
         self.streamHeaders = headers
+        let trimmedId = videoId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmedId.count >= 6 {
+            self.activeVideoId = trimmedId
+        } else {
+            self.activeVideoId = YouTubeStreamResolver.videoId(from: web.webView?.url)
+        }
+        self.playbackTitleOverride = nil
+        let song = trimmed ?? ""
+        if !song.isEmpty, song != self.activeVideoId, song != "Video", !Self.looksLikeMediaAddress(song) {
+            self.activeSongTitle = song
+        } else {
+            self.activeSongTitle = nil
+        }
         self.didUserCloseSystemPip = false
         self.pendingStartCompletion = completion
         self.didReportStartResult = false
@@ -252,16 +285,45 @@ final class CustomPipController: NSObject {
         Self.rememberFloatingLayout(frame: next, size: sizeToStore, in: hostView)
     }
 
-    /// A new document clears the page flag. Put it back while this tab's float is still up.
+    /// A new document clears the page flag. Put it back on every open page while the float is up.
     func restoreCustomPlayerPageFlag(for web: WebViewController) {
-        guard mode != .idle, webController === web else { return }
-        syncCustomPlayerActiveFlag(true)
+        guard mode != .idle else { return }
+        web.webView?.evaluateJavaScript(Self.customPlayerActiveJS(true), completionHandler: nil)
     }
 
-    /// Tells the page script that the floating player owns playback, so scroll autoplay must not dismiss it.
+    /// Tells every open page that the floating player owns playback, so autoplay must not dismiss it.
     private func syncCustomPlayerActiveFlag(_ active: Bool) {
-        let js = "window.__mmCustomPlayerActive = \(active ? "true" : "false");"
-        webController?.webView?.evaluateJavaScript(js, completionHandler: nil)
+        let js = Self.customPlayerActiveJS(active)
+        let views = liveWebViews()
+        if views.isEmpty {
+            webController?.webView?.evaluateJavaScript(js, completionHandler: nil)
+            return
+        }
+        for webView in views {
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func liveWebViews() -> [WKWebView] {
+        if let browser = hostView?.window?.rootViewController as? BrowserViewController {
+            let views = browser.tabManager.liveWebViews
+            if !views.isEmpty { return views }
+        }
+        if let webView = webController?.webView { return [webView] }
+        return []
+    }
+
+    private static func customPlayerActiveJS(_ active: Bool) -> String {
+        if !active { return "window.__mmCustomPlayerActive = false;" }
+        return """
+        window.__mmCustomPlayerActive = true;
+        try {
+          var nodes = document.querySelectorAll('video,audio');
+          for (var i = 0; i < nodes.length; i++) {
+            if (!nodes[i].paused) nodes[i].pause();
+          }
+        } catch (e) {}
+        """
     }
 
     /// User tapped play on a webpage — leave custom float so inline media can take over.
@@ -302,6 +364,8 @@ final class CustomPipController: NSObject {
         presentationSizeObservation = nil
         videoAspect = 16.0 / 9.0
         playbackRate = 1.0
+        shuffleOn = true
+        playlistRepeatMode = .all
         if pipController?.isPictureInPictureActive == true {
             pipController?.stopPictureInPicture()
         }
@@ -310,6 +374,23 @@ final class CustomPipController: NSObject {
             fullscreenController?.dismiss(animated: false)
             fullscreenController = nil
         }
+        playlistSwapGeneration += 1
+        isSwappingPlaylistItem = false
+        activeVideoId = nil
+        activeSongTitle = nil
+        playbackTitleOverride = nil
+        if let page = playlistController {
+            playlistController = nil
+            page.onDismiss = nil
+            page.dismiss(animated: false)
+        }
+        artworkTask?.cancel()
+        artworkTask = nil
+        artworkSourceURL = nil
+        artworkFailedURL = nil
+        artworkJPEG = nil
+        nowPlayingArtwork = nil
+        nowPlayingArtist = nil
         player?.pause()
         player = nil
         if let file = rewrittenPlaylistURL {
@@ -389,6 +470,7 @@ final class CustomPipController: NSObject {
         let asset = AVURLAsset(url: url, options: options)
         let item = AVPlayerItem(asset: asset)
         applyTitleMetadata(to: item)
+        recordPlaybackHistory()
         let player = AVPlayer(playerItem: item)
         player.actionAtItemEnd = .pause
         self.player = player
@@ -400,7 +482,7 @@ final class CustomPipController: NSObject {
             self?.stop(reason: "userClose")
         }
         floating.onReturnToPage = { [weak self] in
-            self?.returnToPage()
+            self?.presentPlaylistPlayer()
         }
         floating.onTogglePlay = { [weak self] in
             self?.togglePlay()
@@ -417,6 +499,14 @@ final class CustomPipController: NSObject {
         floating.onPlaybackRate = { [weak self] rate in
             self?.setPlaybackRate(rate)
         }
+        floating.onShuffle = { [weak self] on in
+            self?.setShuffleOn(on)
+        }
+        floating.onRepeat = { [weak self] in
+            self?.cycleRepeatMode()
+        }
+        floating.setShuffleOn(shuffleOn)
+        floating.setRepeatMode(playlistRepeatMode)
         floating.onSleepTimer = { [weak self] seconds in
             self?.setSleepTimer(duration: seconds)
         }
@@ -457,9 +547,19 @@ final class CustomPipController: NSObject {
     private func handleItemStatus(_ status: AVPlayerItem.Status, error: Error?) {
         switch status {
         case .readyToPlay:
+            if isSwappingPlaylistItem {
+                isSwappingPlaylistItem = false
+                playlistController?.setResolving(false)
+            }
             reportStartResult(true, reason: "ready")
             updateNowPlaying(isPlaying: (player?.rate ?? 0) > 0.01)
         case .failed:
+            if isSwappingPlaylistItem {
+                isSwappingPlaylistItem = false
+                playlistController?.setResolving(false)
+                playlistController?.noteTrackUnavailable(stillPlaying: activeVideoId)
+                return
+            }
             PipProbe.log("customPip.itemFailed", [
                 "error": error?.localizedDescription ?? "unknown",
                 "host": streamURL?.host ?? "?"
@@ -713,9 +813,18 @@ final class CustomPipController: NSObject {
                 self?.updateNowPlaying(isPlaying: player.rate > 0.01)
             }
         }
+        bindEndObserver(to: player.currentItem)
+    }
+
+    private func bindEndObserver(to item: AVPlayerItem?) {
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
+        guard let item else { return }
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
-            object: player.currentItem,
+            object: item,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
@@ -743,6 +852,24 @@ final class CustomPipController: NSObject {
             player.rate = rate
         }
         updateNowPlaying(isPlaying: player.rate > 0.01)
+        floatingView?.setDisplayedPlaybackRate(rate)
+        playlistController?.applyTransport(shuffle: shuffleOn, repeatMode: playlistRepeatMode, rate: rate)
+    }
+
+    private func setShuffleOn(_ on: Bool) {
+        shuffleOn = on
+        floatingView?.setShuffleOn(on)
+        playlistController?.applyTransport(shuffle: on, repeatMode: playlistRepeatMode, rate: playbackRate)
+    }
+
+    private func cycleRepeatMode() {
+        switch playlistRepeatMode {
+        case .off: playlistRepeatMode = .all
+        case .all: playlistRepeatMode = .one
+        case .one: playlistRepeatMode = .off
+        }
+        floatingView?.setRepeatMode(playlistRepeatMode)
+        playlistController?.applyTransport(shuffle: shuffleOn, repeatMode: playlistRepeatMode, rate: playbackRate)
     }
 
     private func playAtCurrentRate() {
@@ -807,12 +934,6 @@ final class CustomPipController: NSObject {
         fullscreenController?.setSleepTimerEndDate(sleepTimerEndsAt)
     }
 
-    private func returnToPage() {
-        // Close floating player and leave page media available again.
-        suppressForegroundRestore = true
-        stop(reason: "returnToPage")
-    }
-
     private func seekBy(_ delta: TimeInterval) {
         let next = max(0, currentSeconds() + delta)
         let duration = player?.currentItem?.duration.seconds ?? .infinity
@@ -830,15 +951,177 @@ final class CustomPipController: NSObject {
         }
     }
 
-    private func presentFullscreen() {
+    private func presentPlaylistPlayer() {
+        guard fullscreenController == nil else { return }
         guard let player, let host = hostView?.window?.rootViewController else { return }
+        if let page = playlistController, page.presentingViewController != nil || page.view.window != nil {
+            return
+        }
         floatingView?.undockIfNeeded()
         floatingView?.isHidden = true
-        // Temporarily detach floating layer so fullscreen can attach.
         floatingView?.playerLayer.player = nil
+        if let page = playlistController {
+            page.applyTransport(shuffle: shuffleOn, repeatMode: playlistRepeatMode, rate: playbackRate)
+            present(page, from: host)
+            return
+        }
+        let page = CustomPipPlaylistPlayerViewController(
+            player: player,
+            title: nowPlayingTitle,
+            currentSongTitle: activeSongTitle,
+            currentVideoId: activeVideoId ?? YouTubeStreamResolver.videoId(from: webController?.webView?.url),
+            playbackRate: playbackRate,
+            shuffleOn: shuffleOn,
+            repeatMode: playlistRepeatMode,
+            webView: webController?.webView,
+            accentColor: currentSpaceAccentColor()
+        )
+        page.onTogglePlay = { [weak self] in
+            self?.togglePlay()
+        }
+        page.onSeekBy = { [weak self] delta in
+            self?.seekBy(delta)
+        }
+        page.onSeekToFraction = { [weak self] fraction in
+            self?.seekToFraction(fraction)
+        }
+        page.onPlaybackRate = { [weak self] rate in
+            self?.setPlaybackRate(rate)
+        }
+        page.onShuffleChange = { [weak self] on in
+            self?.setShuffleOn(on)
+        }
+        page.onRepeatCycle = { [weak self] in
+            self?.cycleRepeatMode()
+        }
+        page.onFullscreen = { [weak self] in
+            guard let self, self.fullscreenController == nil else { return }
+            self.presentFullscreen()
+        }
+        page.onReplay = { [weak self] in
+            self?.seek(to: 0) { [weak self] in
+                self?.playAtCurrentRate()
+            }
+        }
+        page.onPlayTrack = { [weak self] track in
+            self?.playPlaylistTrack(track)
+        }
+        page.onNowPlayingSnapshotChange = { [weak self] in
+            guard let self else { return }
+            self.updateNowPlaying(isPlaying: (self.player?.rate ?? 0) > 0.01)
+        }
+        page.onDismiss = { [weak self] in
+            guard let self else { return }
+            guard self.mode != .idle, let player = self.player else { return }
+            self.floatingView?.playerLayer.player = player
+            self.floatingView?.isHidden = false
+            if let hostView = self.hostView, let floating = self.floatingView {
+                hostView.bringSubviewToFront(floating)
+            }
+            if let layer = self.floatingView?.playerLayer {
+                self.configureSystemPip(playerLayer: layer)
+            }
+        }
+        playlistController = page
+        present(page, from: host)
+    }
+
+    private func present(_ page: UIViewController, from host: UIViewController) {
+        var presenter = host
+        while let presented = presenter.presentedViewController {
+            presenter = presented
+        }
+        presenter.present(page, animated: true)
+    }
+
+    private func playPlaylistTrack(_ track: CustomPipPlaylistPlayerViewController.Track) {
+        playlistSwapGeneration += 1
+        let generation = playlistSwapGeneration
+        let fallbackTitle = track.title
+        Task { @MainActor in
+            do {
+                let playback = try await YouTubeStreamResolver.resolve(videoId: track.videoId)
+                guard generation == self.playlistSwapGeneration, self.player != nil else { return }
+                guard let url = playback.preferredStreamURL() else {
+                    self.playlistController?.noteTrackUnavailable(stillPlaying: self.activeVideoId)
+                    return
+                }
+                let resolved = playback.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.replacePlayerItem(
+                    url: url,
+                    title: resolved.isEmpty ? fallbackTitle : resolved,
+                    videoId: track.videoId
+                )
+            } catch {
+                guard generation == self.playlistSwapGeneration else { return }
+                self.playlistController?.noteTrackUnavailable(stillPlaying: self.activeVideoId)
+            }
+        }
+    }
+
+    private func replacePlayerItem(url: URL, title: String, videoId: String) {
+        guard let player else { return }
+        let headers = YouTubeStreamResolver.streamPlaybackHeaders
+        let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": headers]
+        let asset = AVURLAsset(url: url, options: options)
+        let item = AVPlayerItem(asset: asset)
+        playbackTitleOverride = title
+        activeSongTitle = title
+        nowPlayingTitle = title
+        applyTitleMetadata(to: item)
+        streamURL = url
+        streamHeaders = headers
+        activeVideoId = videoId
+        isSwappingPlaylistItem = true
+        bindEndObserver(to: item)
+        observeItemStatus(item)
+        observePresentationSize(item)
+        player.replaceCurrentItem(with: item)
+        playAtCurrentRate()
+        updateNowPlaying(isPlaying: true)
+        recordPlaybackHistory()
+    }
+
+    private func recordPlaybackHistory() {
+        guard let web = webController, web.savesLibraryHistory else { return }
+        refreshPlaybackTitle()
+        let title = nowPlayingTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = playbackHistoryURL() else { return }
+        PlaybackHistoryStore.shared.record(
+            containerID: web.libraryContainerID,
+            title: title,
+            url: url,
+            videoId: activeVideoId,
+            artist: nowPlayingArtist
+        )
+    }
+
+    private func playbackHistoryURL() -> URL? {
+        if let id = activeVideoId, id.count >= 6 {
+            let host = webController?.webView?.url?.host?.lowercased() ?? ""
+            if host.contains("youtube") || host == "youtu.be" || host.contains("youtube-nocookie") {
+                return URL(string: "https://www.youtube.com/watch?v=\(id)")
+            }
+        }
+        guard let page = webController?.webView?.url else { return nil }
+        let scheme = page.scheme?.lowercased() ?? ""
+        guard scheme == "http" || scheme == "https" else { return nil }
+        return page
+    }
+
+    private func presentFullscreen() {
+        guard let player else { return }
+        guard let presenter = fullscreenPresenter() else { return }
+        floatingView?.undockIfNeeded()
+        floatingView?.isHidden = true
+        // One layer at a time, so the fullscreen page actually shows the picture.
+        floatingView?.playerLayer.player = nil
+        playlistController?.setVideoLayerAttached(false)
+        let fromPlaylist = presenter === playlistController
         let full = CustomPipFullscreenViewController(
             player: player,
             prefersLandscape: videoAspect >= 1,
+            openInPortrait: fromPlaylist && !PlatformSupport.isMacInterface,
             playbackRate: playbackRate
         )
         full.onTogglePlay = { [weak self] in self?.togglePlay() }
@@ -854,16 +1137,22 @@ final class CustomPipController: NSObject {
         full.setSleepTimerEndDate(sleepTimerEndsAt)
         full.onDismiss = { [weak self] in
             guard let self else { return }
-            self.floatingView?.playerLayer.player = self.player
-            self.floatingView?.isHidden = false
             self.fullscreenController = nil
             self.floatingView?.setSleepTimerEndDate(self.sleepTimerEndsAt)
-            if let hostView = self.hostView, let floating = self.floatingView {
-                hostView.bringSubviewToFront(floating)
-            }
-            // Re-bind system PiP to the floating layer.
-            if let layer = self.floatingView?.playerLayer {
-                self.configureSystemPip(playerLayer: layer)
+            if self.playlistController?.presentingViewController != nil
+                || self.playlistController?.view.window != nil {
+                self.playlistController?.setVideoLayerAttached(true)
+                self.floatingView?.isHidden = true
+                self.floatingView?.playerLayer.player = nil
+            } else {
+                self.floatingView?.playerLayer.player = self.player
+                self.floatingView?.isHidden = false
+                if let hostView = self.hostView, let floating = self.floatingView {
+                    hostView.bringSubviewToFront(floating)
+                }
+                if let layer = self.floatingView?.playerLayer {
+                    self.configureSystemPip(playerLayer: layer)
+                }
             }
             // Ensure browser returns to portrait after landscape fullscreen.
             if self.videoAspect >= 1 {
@@ -871,11 +1160,26 @@ final class CustomPipController: NSObject {
             }
         }
         fullscreenController = full
-        var presenter: UIViewController = host
+        presenter.present(full, animated: true)
+    }
+
+    private func currentSpaceAccentColor() -> UIColor {
+        if let browser = hostView?.window?.rootViewController as? BrowserViewController {
+            return browser.currentSpaceAccentColor()
+        }
+        return AccountColor.color(at: 0)
+    }
+
+    /// Playlist page is already covering the browser, so fullscreen has to be presented from that page.
+    private func fullscreenPresenter() -> UIViewController? {
+        if let playlist = playlistController, playlist.view.window != nil, playlist.presentedViewController == nil {
+            return playlist
+        }
+        guard var presenter = hostView?.window?.rootViewController else { return nil }
         while let presented = presenter.presentedViewController {
             presenter = presented
         }
-        presenter.present(full, animated: true)
+        return presenter
     }
 
     private func requestPortraitOrientation() {
@@ -916,7 +1220,10 @@ final class CustomPipController: NSObject {
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
             guard let self else { return }
-            self.floatingView?.updateProgress(current: self.currentSeconds(), duration: self.durationSeconds())
+            let current = self.currentSeconds()
+            let duration = self.durationSeconds()
+            self.floatingView?.updateProgress(current: current, duration: duration)
+            self.playlistController?.notePlaybackProgress(current: current, duration: duration)
         }
     }
 
@@ -999,6 +1306,16 @@ final class CustomPipController: NSObject {
     // MARK: - Sticky
 
     private func handleItemEnded() {
+        if playlistController?.handlePlaybackEnded() == true {
+            return
+        }
+        // Repeat stays on after leaving the playlist page, including a single video.
+        if playlistRepeatMode != .off {
+            seek(to: 0) { [weak self] in
+                self?.playAtCurrentRate()
+            }
+            return
+        }
         floatingView?.setPlaying(false)
         updateNowPlaying(isPlaying: false)
         guard AppSettings.stickyPictureInPicture, let web = webController else {
@@ -1076,26 +1393,59 @@ final class CustomPipController: NSObject {
         }
     }
 
-    /// Title shown in Control Center, the lock screen, and system PiP. Never the stream URL.
+    /// Title and cover shown in Control Center, the lock screen, and system PiP.
     private func applyTitleMetadata(to item: AVPlayerItem) {
         refreshPlaybackTitle()
-        let metadata = AVMutableMetadataItem()
-        metadata.identifier = .commonIdentifierTitle
-        metadata.value = nowPlayingTitle as NSString
-        metadata.extendedLanguageTag = "und"
-        item.externalMetadata = [metadata]
+        var metadata: [AVMetadataItem] = [Self.titleMetadataItem(nowPlayingTitle)]
+        if let artworkJPEG {
+            metadata.append(Self.artworkMetadataItem(artworkJPEG))
+        }
+        item.externalMetadata = metadata
     }
 
-    /// Prefer the page title. Keep a title already chosen when the page title is missing or is a URL.
+    /// The system controller shows the song that is playing, not the page or playlist name.
     private func refreshPlaybackTitle() {
+        let id = activeVideoId ?? ""
+        let snapshot = playlistController?.nowPlayingSnapshot()
+        nowPlayingArtist = snapshot?.artist
+        let candidates = [
+            snapshot?.title,
+            playbackTitleOverride,
+            activeSongTitle,
+            id.count >= 6 ? YouTubeStreamResolver.cachedTitle(for: id) : nil
+        ]
+        for raw in candidates {
+            let title = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if Self.isSongTitle(title, videoId: id) {
+                nowPlayingTitle = title
+                return
+            }
+        }
         let page = webController?.webView?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !page.isEmpty, !Self.looksLikeMediaAddress(page) {
+        if Self.isSongTitle(page, videoId: id) {
             nowPlayingTitle = page
             return
         }
-        if nowPlayingTitle.isEmpty || Self.looksLikeMediaAddress(nowPlayingTitle) {
+        if !Self.isSongTitle(nowPlayingTitle, videoId: id) || Self.looksLikeMediaAddress(nowPlayingTitle) {
             nowPlayingTitle = Self.siteName(for: webController?.webView?.url) ?? "Video"
         }
+    }
+
+    private static func isSongTitle(_ title: String, videoId: String) -> Bool {
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleaned.count > 1 else { return false }
+        if cleaned == videoId || cleaned == "Video" { return false }
+        let lower = cleaned.lowercased()
+        if lower == "youtube" || lower == "mix" || lower == "playlist" || lower == "album" { return false }
+        if cleaned == "合辑" || cleaned == "播放列表" { return false }
+        if lower.hasPrefix("youtube") {
+            let rest = lower.dropFirst("youtube".count).trimmingCharacters(in: .whitespaces)
+            if rest.isEmpty || rest == "mix" || rest == "playlist" || rest == "album" || rest == "合辑" || rest == "播放列表" {
+                return false
+            }
+        }
+        if lower.hasSuffix(" - youtube") { return false }
+        return !looksLikeMediaAddress(cleaned)
     }
 
     private static func playbackTitle(preferred: String?, pageURL: URL?) -> String {
@@ -1125,6 +1475,11 @@ final class CustomPipController: NSObject {
 
     private func updateNowPlaying(isPlaying: Bool) {
         refreshPlaybackTitle()
+        refreshArtworkIfNeeded()
+        publishNowPlaying(isPlaying: isPlaying)
+    }
+
+    private func publishNowPlaying(isPlaying: Bool) {
         let rate = isPlaying ? Double(playbackRate) : 0
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: nowPlayingTitle,
@@ -1133,8 +1488,14 @@ final class CustomPipController: NSObject {
             MPNowPlayingInfoPropertyMediaType: NSNumber(value: MPNowPlayingInfoMediaType.video.rawValue),
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentSeconds()
         ]
-        if let site = Self.siteName(for: webController?.webView?.url), site != nowPlayingTitle {
+        let artist = nowPlayingArtist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !artist.isEmpty, artist.caseInsensitiveCompare(nowPlayingTitle) != .orderedSame, artist.lowercased() != "youtube" {
+            info[MPMediaItemPropertyArtist] = artist
+        } else if let site = Self.siteName(for: webController?.webView?.url), site != nowPlayingTitle {
             info[MPMediaItemPropertyArtist] = site
+        }
+        if let nowPlayingArtwork {
+            info[MPMediaItemPropertyArtwork] = nowPlayingArtwork
         }
         if let item = player?.currentItem {
             let duration = item.duration
@@ -1145,6 +1506,62 @@ final class CustomPipController: NSObject {
         let center = MPNowPlayingInfoCenter.default()
         center.playbackState = isPlaying ? .playing : .paused
         center.nowPlayingInfo = info
+    }
+
+    private func currentArtworkURL() -> URL? {
+        if let url = playlistController?.nowPlayingSnapshot().artworkURL { return url }
+        guard let id = activeVideoId, id.count >= 6 else { return nil }
+        let host = webController?.webView?.url?.host?.lowercased() ?? ""
+        guard host.contains("youtube") || host == "youtu.be" else { return nil }
+        return URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg")
+    }
+
+    private func refreshArtworkIfNeeded() {
+        guard let url = currentArtworkURL(), artworkFailedURL != url else { return }
+        if artworkSourceURL == url, nowPlayingArtwork != nil { return }
+        if artworkTask != nil, artworkSourceURL == url { return }
+        artworkTask?.cancel()
+        nowPlayingArtwork = nil
+        artworkJPEG = nil
+        artworkSourceURL = url
+        let videoId = activeVideoId
+        artworkTask = URLSession.shared.dataTask(with: url) { [weak self] data, response, _ in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+            let image = data.flatMap { UIImage(data: $0) }
+            DispatchQueue.main.async {
+                guard let self, self.artworkSourceURL == url, self.activeVideoId == videoId else { return }
+                self.artworkTask = nil
+                guard status < 400, let image, image.size.width > 1, let jpeg = image.jpegData(compressionQuality: 0.85) else {
+                    self.artworkFailedURL = url
+                    self.artworkSourceURL = nil
+                    return
+                }
+                self.artworkJPEG = jpeg
+                self.nowPlayingArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                if let item = self.player?.currentItem {
+                    self.applyTitleMetadata(to: item)
+                }
+                self.publishNowPlaying(isPlaying: (self.player?.rate ?? 0) > 0.01)
+            }
+        }
+        artworkTask?.resume()
+    }
+
+    private static func titleMetadataItem(_ title: String) -> AVMutableMetadataItem {
+        let metadata = AVMutableMetadataItem()
+        metadata.identifier = .commonIdentifierTitle
+        metadata.value = title as NSString
+        metadata.extendedLanguageTag = "und"
+        return metadata
+    }
+
+    private static func artworkMetadataItem(_ jpeg: Data) -> AVMutableMetadataItem {
+        let metadata = AVMutableMetadataItem()
+        metadata.identifier = .commonIdentifierArtwork
+        metadata.value = jpeg as NSData
+        metadata.dataType = kCMMetadataBaseDataType_JPEG as String
+        metadata.extendedLanguageTag = "und"
+        return metadata
     }
 
     private func clearNowPlaying() {

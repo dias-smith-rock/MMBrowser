@@ -1649,6 +1649,18 @@ final class BrowserViewController: UIViewController {
         }
     }
 
+    /// Accent for the Space on screen. Private tabs use the private accent.
+    func currentSpaceAccentColor() -> UIColor {
+        guard let tab = tabManager.selectedTab, !tab.isIncognito else {
+            if tabManager.selectedTab?.isIncognito == true {
+                return BrowserTheme.privateAccent
+            }
+            return AccountColor.color(for: tabManager.defaultContainer)
+        }
+        let container = tabManager.container(id: tab.containerID) ?? tabManager.defaultContainer
+        return AccountColor.color(for: container)
+    }
+
     private func applyPrivateChrome(_ isPrivate: Bool) {
         let spaceColor: UIColor? = {
             guard !isPrivate,

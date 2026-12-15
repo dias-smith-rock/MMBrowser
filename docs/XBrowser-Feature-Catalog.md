@@ -44,7 +44,7 @@ Capabilities that define X Browser’s identity, or that are essential to being 
 | **App Tracking Transparency** | On first launch (while authorization is still undecided), shows the system ATT prompt so the user can allow or deny use of the advertising identifier. |
 | **History suggestions** | Address-bar suggestions from recent visits (deduped by site for autocomplete). |
 | **Bookmarks** | Save and open bookmarks (isolated per Space). |
-| **History** | Browsing history (isolated per Space). |
+| **History** | Browsing history (isolated per Space). The History page also has a Playback tab listing videos and songs played in the built-in player, newest first. |
 | **Default browser** | iOS app (`com.goodcraft.browser`) includes `com.apple.developer.web-browser`. Info.plist registers `http`/`https` (plus `xbrowser`) and opens those links in a tab. Settings stays available. The menu, home banner, and dismissible prompt are hidden when the app is already the default browser (iOS 18.2+). The prompt opens iPhone Default Apps (iOS 18.3+) or this app’s Settings. Not offered on the Mac build. Custom wallpaper uses the privacy-preserving Photos picker (no `NSPhotoLibraryUsageDescription`); screenshots only use Add-only photo access. |
 | **Search engines** | Privacy-friendly (DuckDuckGo) and General groups. One-time picker does not change an existing engine until Continue. |
 | **HTTPS First** | Prefer HTTPS navigation by default; no automatic HTTP fallback. |
@@ -86,7 +86,7 @@ Valuable for acquisition, retention, or polish. Listed in full so media, ads, We
 | Feature | Description |
 | --- | --- |
 | **Hide Shorts (Focus Mode)** | Hides YouTube Shorts shelves and redirects Shorts links to reduce distraction. |
-| **Play YouTube in Built-in Player** | Experimental: on a YouTube page, tapping a song or video link resolves the stream first. When a combined audio+video stream is found, it plays in the built-in floating player and the watch page stays closed. If that resolve fails, the watch page opens. Tapping PiP on an already-open watch/Shorts video still uses the built-in player, then system PiP if the stream is missing. Online only, no download. Play, pause, seek, and position stay in sync with the system Now Playing controls. Playback does not start PiP by itself. |
+| **Play YouTube in Built-in Player** | Experimental: on a YouTube page, tapping a song or video link resolves the stream first. When a combined audio+video stream is found, it plays in the built-in floating player and the watch page stays closed. If that resolve fails, the watch page opens. Tapping PiP on an already-open watch/Shorts video still uses the built-in player, then system PiP if the stream is missing. Online only, no download. Play, pause, seek, and position stay in sync with the system Now Playing controls, which show the current song title and cover. Playback does not start PiP by itself. |
 | **Play X Videos in Built-in Player** | Experimental: when the user taps PiP on an X/Twitter video, play the on-screen clip in the built-in AV player only from a source that contains both audio and video — online only, no download. Play, pause, seek, and position stay in sync with the system Now Playing controls. Video-only or audio-only streams use system PiP. Playback does not start PiP by itself. |
 | **Facebook Reels built-in player** | On a Facebook Reel, PiP plays in the built-in floating player when that reel has one file containing both audio and video, and saves that file to Watch Later. Otherwise it uses system PiP. |
 | **Fewer YouTube Video Ads** | Experimental, best-effort reduction of YouTube in-player ads (pre-roll / mid-roll style payloads). May stop working when YouTube changes; remote kill-switch / script updates supported. |
@@ -101,14 +101,14 @@ Native player used for supported streams (alongside system PiP where applicable)
 | Feature | Description |
 | --- | --- |
 | **Picture in Picture (system)** | System/WK Picture in Picture for supported web video when enabled in Settings. |
-| **Custom floating player** | In-app floating AV player window over the browser (drag, resize/window sizes, dock to screen edge). Remembers last float position and small/large size for the next playback. |
-| **Return to page** | Jump back from the floating player to the underlying page. |
+| **Custom floating player** | In-app floating AV player window over the browser (drag, resize/window sizes, dock to screen edge). Remembers last float position and small/large size for the next playback. Shuffle, repeat, and playback speed match the playlist page; shuffle and repeat-all start on. |
+| **Playlist player** | The floating player's top-right control opens a built-in playback page: video on top, shuffle / previous / play / next / repeat, and the playlist from the current page. Choosing a track keeps playback in the built-in player. Tapping the video shows a control overlay: minimize, speed, full screen, back 10 seconds, previous, play, next, forward 30 seconds, and a scrubber. The next song is resolved after 10 seconds, and again in the final 30 seconds if that result is expired or about to expire. The current song title uses the current Space theme color. Shuffle, repeat, and playback speed stay in sync with the floating player and start with shuffle and repeat-all on. |
 | **Floating play / pause** | Play or pause from the floating chrome. |
 | **Skip back / forward 10s** | Rewind or forward about 10 seconds from floating or fullscreen chrome. |
 | **Playback speed** | Speed menu (e.g. 0.5x–3x, including 0.75 / 1.25 / 1.5) on floating and fullscreen players. |
 | **Progress scrubbing** | Seek via progress bar / gestures on the floating player. |
 | **Volume gesture (floating)** | Adjust volume from the floating player chrome. |
-| **Expand to fullscreen player** | Open the shared AVPlayer in an in-app fullscreen player. |
+| **Expand to fullscreen player** | Bottom-right control on the floating player opens the shared AVPlayer in an in-app fullscreen player. |
 | **Fullscreen controls** | Fullscreen overlay: close, play/pause, ±10s, speed, scrubber, elapsed/remaining time. |
 | **Hide Toolbar (chrome bubble)** | Manually hide address bar + toolbar for H5 games / fixed pages (circle-dot address-bar icon or page menu); restores via a draggable AssistiveTouch-style floating circle. |
 | **Fullscreen brightness / volume gestures** | Vertical drag on left/right regions to adjust brightness (where supported) or system volume. |

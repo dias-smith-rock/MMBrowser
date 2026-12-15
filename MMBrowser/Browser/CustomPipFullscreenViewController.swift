@@ -17,8 +17,15 @@ final class CustomPipFullscreenViewController: UIViewController {
     private let player: AVPlayer
     /// Landscape source video → lock UI to landscape while fullscreen.
     private let prefersLandscape: Bool
+    /// Portrait-only presenter (the playlist page). Open upright, then rotate.
+    private let openInPortrait: Bool
     private var playbackRate: Float
     private var isExiting = false
+    /// Portrait and landscape both allowed while rotating away from the playlist page.
+    private var didUnlockLandscape = false
+    /// Landscape lock applies only after the window has actually rotated.
+    private var didFinishLandscapeRotation = false
+    private var pendingDismiss = false
     private let playerLayer = AVPlayerLayer()
     private let overlay = UIView()
     private let closeButton = UIButton(type: .system)
@@ -48,9 +55,10 @@ final class CustomPipFullscreenViewController: UIViewController {
 
     private static let rates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
 
-    init(player: AVPlayer, prefersLandscape: Bool, playbackRate: Float = 1.0) {
+    init(player: AVPlayer, prefersLandscape: Bool, openInPortrait: Bool = false, playbackRate: Float = 1.0) {
         self.player = player
         self.prefersLandscape = prefersLandscape
+        self.openInPortrait = openInPortrait
         self.playbackRate = playbackRate
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
@@ -67,12 +75,20 @@ final class CustomPipFullscreenViewController: UIViewController {
         // Mac windows are freely resized — do not force a phone-style lock.
         if PlatformSupport.isMacInterface { return .all }
         if isExiting { return .portrait }
-        return prefersLandscape ? .landscape : .portrait
+        if pendingDismiss { return [.portrait, .landscape] }
+        // Directly from the browser, landscape can be requested up front.
+        if prefersLandscape && !openInPortrait { return .landscape }
+        // From the portrait playlist, keep portrait in the mask until rotation finishes.
+        // Dropping it while the phone is still upright crashes the presentation.
+        if prefersLandscape && didFinishLandscapeRotation { return .landscape }
+        if prefersLandscape && didUnlockLandscape { return [.portrait, .landscape] }
+        return .portrait
     }
 
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
         if PlatformSupport.isMacInterface { return .portrait }
-        return prefersLandscape ? .landscapeRight : .portrait
+        if prefersLandscape && !openInPortrait { return .landscapeRight }
+        return .portrait
     }
 
     override func viewDidLoad() {
@@ -97,8 +113,24 @@ final class CustomPipFullscreenViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if prefersLandscape {
-            requestOrientation(.landscape)
+        guard prefersLandscape, openInPortrait, !didUnlockLandscape, !PlatformSupport.isMacInterface else { return }
+        didUnlockLandscape = true
+        requestOrientation(.landscape)
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        let goingLandscape = size.width > size.height
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            guard let self else { return }
+            if self.pendingDismiss {
+                self.dismissIfPortrait()
+                return
+            }
+            if self.prefersLandscape && goingLandscape && !self.didFinishLandscapeRotation {
+                self.didFinishLandscapeRotation = true
+                self.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
         }
     }
 
@@ -109,6 +141,7 @@ final class CustomPipFullscreenViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        guard isBeingDismissed || isMovingFromParent else { return }
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil
@@ -127,12 +160,33 @@ final class CustomPipFullscreenViewController: UIViewController {
     }
 
     private func exitFullscreen() {
-        isExiting = true
-        if prefersLandscape, !PlatformSupport.isMacInterface {
-            requestOrientation(.portrait)
-        } else {
+        let scene = view.window?.windowScene
+        let landscapeNow = prefersLandscape
+            && !PlatformSupport.isMacInterface
+            && scene?.interfaceOrientation.isLandscape == true
+        guard landscapeNow, let scene else {
+            isExiting = true
             setNeedsUpdateOfSupportedInterfaceOrientations()
+            dismiss(animated: true)
+            return
         }
+        // Rotate back before dismissing onto the portrait playlist page.
+        pendingDismiss = true
+        didFinishLandscapeRotation = false
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.dismissIfPortrait()
+            }
+        }
+    }
+
+    private func dismissIfPortrait() {
+        guard presentingViewController != nil, !isBeingDismissed else { return }
+        let portrait = view.window?.windowScene?.interfaceOrientation.isPortrait ?? true
+        guard portrait else { return }
+        isExiting = true
+        setNeedsUpdateOfSupportedInterfaceOrientations()
         dismiss(animated: true)
     }
 

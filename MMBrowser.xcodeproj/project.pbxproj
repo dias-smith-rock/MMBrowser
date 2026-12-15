@@ -102,6 +102,7 @@
 		C58A1413B374481F93E6D824 /* URLInputResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72957411D4864AC0B8541064 /* URLInputResolver.swift */; };
 		C5CC3025D67544A09B52DB05 /* OnboardingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D201F70CA9F44BF2B13F17C2 /* OnboardingViewController.swift */; };
 		C6FE3A5ACA2542BD8010DE3F /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00A238E7FC51408BA0111F44 /* HistoryViewController.swift */; };
+		PHST00BF01010101010101 /* PlaybackHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = PHST00FR01010101010101 /* PlaybackHistoryStore.swift */; };
 		C718289B0C194FE69766C497 /* YouTubeAdShield.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06A90094244742E9A90F6D53 /* YouTubeAdShield.swift */; };
 		C7D8E9F0A1B2020304050601 /* AddressBarSuggestionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D8E9F0A1B2020304050602 /* AddressBarSuggestionsView.swift */; };
 		C8E41A2B7F6D4A1E9B3C5D70 /* ScreenshotEditorViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7D30F1A6E5C492D8A2B4C61 /* ScreenshotEditorViewController.swift */; };
@@ -109,6 +110,7 @@
 		CPIP00BF01010101010101 /* CustomPipController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CPIP00FR01010101010101 /* CustomPipController.swift */; };
 		CPIP00BF01010101010102 /* CustomPipFloatingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CPIP00FR01010101010102 /* CustomPipFloatingView.swift */; };
 		CPIP00BF01010101010103 /* CustomPipFullscreenViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CPIP00FR01010101010103 /* CustomPipFullscreenViewController.swift */; };
+		CPIP00BF01010101010104 /* CustomPipPlaylistPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CPIP00FR01010101010104 /* CustomPipPlaylistPlayerViewController.swift */; };
 		D3661C4AA0D146418D7F93D4 /* ContainerIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35D2C88512564D378DA73926 /* ContainerIdentity.swift */; };
 		D69D0FAE2FE0493A8465624C /* AccountHealthViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 021143DE7C6A427AB58BAFF7 /* AccountHealthViewController.swift */; };
 		DAC6847DF1C5402ABCCBABC5 /* BottomToolbarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54722AEC801542858ECEB795 /* BottomToolbarView.swift */; };
@@ -222,6 +224,7 @@
 
 /* Begin PBXFileReference section */
 		00A238E7FC51408BA0111F44 /* HistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryViewController.swift; sourceTree = "<group>"; };
+		PHST00FR01010101010101 /* PlaybackHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackHistoryStore.swift; sourceTree = "<group>"; };
 		021143DE7C6A427AB58BAFF7 /* AccountHealthViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountHealthViewController.swift; sourceTree = "<group>"; };
 		06A90094244742E9A90F6D53 /* YouTubeAdShield.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeAdShield.swift; sourceTree = "<group>"; };
 		0783DF19A0FE4061AF8CB2FF /* FilterUpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterUpdateManager.swift; sourceTree = "<group>"; };
@@ -325,6 +328,7 @@
 		CPIP00FR01010101010101 /* CustomPipController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomPipController.swift; sourceTree = "<group>"; };
 		CPIP00FR01010101010102 /* CustomPipFloatingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomPipFloatingView.swift; sourceTree = "<group>"; };
 		CPIP00FR01010101010103 /* CustomPipFullscreenViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomPipFullscreenViewController.swift; sourceTree = "<group>"; };
+		CPIP00FR01010101010104 /* CustomPipPlaylistPlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomPipPlaylistPlayerViewController.swift; sourceTree = "<group>"; };
 		D201F70CA9F44BF2B13F17C2 /* OnboardingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingViewController.swift; sourceTree = "<group>"; };
 		D3B6BD940BB54D82A4066522 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		D98DC3B0A2D148BEBE182F6C /* MenuViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuViewController.swift; sourceTree = "<group>"; };
@@ -525,6 +529,7 @@
 				FE55FD77142842FAB1482D62 /* BookmarksViewController.swift */,
 				1BEF9DC2EA4A4FECB9B302B7 /* HistoryStore.swift */,
 				00A238E7FC51408BA0111F44 /* HistoryViewController.swift */,
+				PHST00FR01010101010101 /* PlaybackHistoryStore.swift */,
 				A7C1E4B29D1046F8A3B1C002 /* WatchLaterStore.swift */,
 				A7C1E4B29D1046F8A3B1C004 /* WatchLaterViewController.swift */,
 				A1B2C3D4E5F6090909090970 /* LibrarySheetViewController.swift */,
@@ -660,6 +665,7 @@
 				F1EE201BBF964C068F934786 /* YouTubeDarkMode.swift */,
 				CPIP00FR01010101010101 /* CustomPipController.swift */,
 				CPIP00FR01010101010103 /* CustomPipFullscreenViewController.swift */,
+				CPIP00FR01010101010104 /* CustomPipPlaylistPlayerViewController.swift */,
 				CPIP00FR01010101010102 /* CustomPipFloatingView.swift */,
 				CBUB00FR01010101010101 /* ChromeBubbleView.swift */,
 				2F17FA7E6B9649618EC381DB /* MediaPlaybackSupport.swift */,
@@ -1068,6 +1074,7 @@
 				507CD547382648B78025B3EB /* VideoAdShield.swift in Sources */,
 				CPIP00BF01010101010101 /* CustomPipController.swift in Sources */,
 				CPIP00BF01010101010103 /* CustomPipFullscreenViewController.swift in Sources */,
+				CPIP00BF01010101010104 /* CustomPipPlaylistPlayerViewController.swift in Sources */,
 				CPIP00BF01010101010102 /* CustomPipFloatingView.swift in Sources */,
 				CBUB00BF01010101010101 /* ChromeBubbleView.swift in Sources */,
 				09FB7CC9808A4DD0A7C8E3AC /* MediaPlaybackSupport.swift in Sources */,
@@ -1129,6 +1136,7 @@
 				7037106A32B340B980EF47E4 /* BookmarksViewController.swift in Sources */,
 				8AFBF11FF64E4A1DB67FB6B5 /* HistoryStore.swift in Sources */,
 				C6FE3A5ACA2542BD8010DE3F /* HistoryViewController.swift in Sources */,
+				PHST00BF01010101010101 /* PlaybackHistoryStore.swift in Sources */,
 				A7C1E4B29D1046F8A3B1C001 /* WatchLaterStore.swift in Sources */,
 				A7C1E4B29D1046F8A3B1C003 /* WatchLaterViewController.swift in Sources */,
 				A1B2C3D4E5F6090909090971 /* LibrarySheetViewController.swift in Sources */,

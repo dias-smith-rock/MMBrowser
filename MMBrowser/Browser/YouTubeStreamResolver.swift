@@ -109,22 +109,105 @@ enum YouTubeStreamResolver {
     }
 
     static func resolve(videoId: String) async throws -> Playback {
+        try await resolve(videoId: videoId, forceRefresh: false)
+    }
+
+    /// `forceRefresh` ignores a still-valid cache and stores a new result.
+    /// An in-flight resolve for the same id is reused instead of starting a second one.
+    static func resolve(videoId: String, forceRefresh: Bool) async throws -> Playback {
         let id = videoId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { throw ResolveError.emptyVideoId }
 
-        if let cached = cachedPlayback(for: id) {
+        if !forceRefresh, let cached = cachedPlayback(for: id) {
             return cached
         }
 
-        let playback = try await extract(videoId: id)
-        guard playback.preferredStreamURL() != nil else { throw ResolveError.noPlayableURL }
-        storePlayback(playback, for: id)
-        return playback
+        let (ticket, isOwner) = claimInflight(for: id)
+        if !isOwner {
+            return try await ticket.task.value
+        }
+
+        do {
+            let playback = try await ticket.task.value
+            guard playback.preferredStreamURL() != nil else {
+                finishInflight(id, ticket)
+                throw ResolveError.noPlayableURL
+            }
+            storePlayback(playback, for: id)
+            finishInflight(id, ticket)
+            return playback
+        } catch {
+            finishInflight(id, ticket)
+            throw error
+        }
     }
+
+    /// Resolves when there is no usable cache, or the cache expires sooner than `minimumRemaining`.
+    /// Failures are ignored so a warm-up cannot interrupt the song that is already playing.
+    static func resolveIfNeeded(videoId: String, minimumRemaining: TimeInterval) async {
+        let id = videoId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id.count >= 6 else { return }
+        let remaining = cacheRemaining(for: id)
+        if let remaining, remaining >= minimumRemaining { return }
+        do {
+            _ = try await resolve(videoId: id, forceRefresh: remaining != nil)
+        } catch {
+            PipProbe.log("ytNative.prefetch.fail", ["id": id, "err": error.localizedDescription])
+        }
+    }
+
+    /// Cached results with less than this left are treated as about to expire.
+    static let aboutToExpireMargin: TimeInterval = 60
 
     private static let playbackCacheTTL: TimeInterval = 10 * 60
     private static let playbackCacheLock = NSLock()
     private static var playbackCache: [String: (playback: Playback, at: Date)] = [:]
+    private static var inflight: [String: ResolveTicket] = [:]
+
+    private final class ResolveTicket {
+        let task: Task<Playback, Error>
+        init(_ task: Task<Playback, Error>) { self.task = task }
+    }
+
+    private static func claimInflight(for id: String) -> (ResolveTicket, Bool) {
+        playbackCacheLock.lock()
+        if let existing = inflight[id] {
+            playbackCacheLock.unlock()
+            return (existing, false)
+        }
+        let ticket = ResolveTicket(Task { try await extract(videoId: id) })
+        inflight[id] = ticket
+        playbackCacheLock.unlock()
+        return (ticket, true)
+    }
+
+    private static func finishInflight(_ id: String, _ ticket: ResolveTicket) {
+        playbackCacheLock.lock()
+        if inflight[id] === ticket {
+            inflight[id] = nil
+        }
+        playbackCacheLock.unlock()
+    }
+
+    /// Seconds until the cached resolve expires. Nil when missing or already expired.
+    private static func cacheRemaining(for videoId: String) -> TimeInterval? {
+        playbackCacheLock.lock()
+        defer { playbackCacheLock.unlock() }
+        guard let hit = playbackCache[videoId] else { return nil }
+        let remaining = playbackCacheTTL - Date().timeIntervalSince(hit.at)
+        if remaining <= 0 || hit.playback.preferredStreamURL() == nil {
+            playbackCache[videoId] = nil
+            return nil
+        }
+        return remaining
+    }
+
+    /// Title captured when this video was resolved, if it is still cached and is not just the id.
+    static func cachedTitle(for videoId: String) -> String? {
+        let title = cachedPlayback(for: videoId)?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard title.count >= 1, title != videoId else { return nil }
+        return title
+    }
 
     private static func cachedPlayback(for videoId: String) -> Playback? {
         playbackCacheLock.lock()

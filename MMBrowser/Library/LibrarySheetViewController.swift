@@ -7,6 +7,7 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
     enum Mode: Int {
         case bookmarks = 0
         case history = 1
+        case playback = 2
     }
 
     var onSelectURL: ((URL) -> Void)?
@@ -17,14 +18,16 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
     private let containerID: UUID
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let segment = UISegmentedControl(items: [
-        UIImage(systemName: "bookmark") ?? "B",
-        UIImage(systemName: "clock") ?? "H"
+        "Bookmarks",
+        "History",
+        "Playback"
     ])
     private let searchController = UISearchController(searchResultsController: nil)
     private var query = ""
 
     private var bookmarkGroups: [(host: String, items: [BookmarkItem])] = []
     private var historyDays: [(day: Date, groups: [(host: String, items: [HistoryItem])])] = []
+    private var playbackDays: [(day: Date, items: [PlaybackHistoryItem])] = []
     /// Expanded keys: bookmarks `"b|host"` / history `"h|dayInterval|host"`.
     private var expanded = Set<String>()
 
@@ -74,7 +77,7 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
         segment.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
         segment.selectedSegmentTintColor = BrowserTheme.secondaryCard
         // Title only — mode switcher sits below nav so Bookmarks/History remain distinct entries.
-        title = mode == .bookmarks ? "Bookmarks" : "History"
+        title = navigationTitle(for: mode)
         tableView.tableHeaderView = makeSegmentHeader()
 
         searchController.searchResultsUpdater = self
@@ -122,10 +125,23 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
         return wrap
     }
 
+    private func navigationTitle(for mode: Mode) -> String {
+        switch mode {
+        case .bookmarks: return "Bookmarks"
+        case .history: return "History"
+        case .playback: return "Playback"
+        }
+    }
+
     private func updateChrome() {
-        title = mode == .bookmarks ? "Bookmarks" : "History"
+        title = navigationTitle(for: mode)
         segment.selectedSegmentIndex = mode.rawValue
-        let hasData = mode == .bookmarks ? !bookmarkGroups.isEmpty : !historyDays.isEmpty
+        let hasData: Bool
+        switch mode {
+        case .bookmarks: hasData = !bookmarkGroups.isEmpty
+        case .history: hasData = !historyDays.isEmpty
+        case .playback: hasData = !playbackDays.isEmpty
+        }
         navigationItem.rightBarButtonItems?.first?.isEnabled = hasData
     }
 
@@ -146,6 +162,21 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
                     }
                     guard !filtered.isEmpty else { return nil }
                     return (host: pair.host, items: filtered)
+                }
+            }
+        } else if mode == .playback {
+            let days = PlaybackHistoryStore.shared.sectionsByDay(containerID: containerID)
+            if q.isEmpty {
+                playbackDays = days
+            } else {
+                playbackDays = days.compactMap { dayPair in
+                    let filtered = dayPair.items.filter {
+                        $0.title.lowercased().contains(q)
+                            || $0.subtitle.lowercased().contains(q)
+                            || $0.urlString.lowercased().contains(q)
+                    }
+                    guard !filtered.isEmpty else { return nil }
+                    return (day: dayPair.day, items: filtered)
                 }
             }
         } else {
@@ -183,10 +214,12 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
         case domain(host: String, count: Int, expanded: Bool, day: Date?)
         case bookmark(BookmarkItem)
         case history(HistoryItem)
+        case playback(PlaybackHistoryItem)
     }
 
     private func rows(in section: Int) -> [Row] {
-        if mode == .bookmarks {
+        switch mode {
+        case .bookmarks:
             guard section == 0 else { return [] }
             var result: [Row] = []
             for group in bookmarkGroups {
@@ -198,7 +231,10 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
                 }
             }
             return result
-        } else {
+        case .playback:
+            guard playbackDays.indices.contains(section) else { return [] }
+            return playbackDays[section].items.map { .playback($0) }
+        case .history:
             guard historyDays.indices.contains(section) else { return [] }
             let day = historyDays[section]
             var result: [Row] = []
@@ -217,10 +253,11 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
     // MARK: - Table
 
     func numberOfSections(in tableView: UITableView) -> Int {
-        if mode == .bookmarks {
-            return bookmarkGroups.isEmpty ? 0 : 1
+        switch mode {
+        case .bookmarks: return bookmarkGroups.isEmpty ? 0 : 1
+        case .history: return historyDays.count
+        case .playback: return playbackDays.count
         }
-        return historyDays.count
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -228,8 +265,14 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
     }
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        guard mode == .history, historyDays.indices.contains(section) else { return nil }
-        return dayFormatter.string(from: historyDays[section].day)
+        switch mode {
+        case .history where historyDays.indices.contains(section):
+            return dayFormatter.string(from: historyDays[section].day)
+        case .playback where playbackDays.indices.contains(section):
+            return dayFormatter.string(from: playbackDays[section].day)
+        default:
+            return nil
+        }
     }
 
     func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
@@ -277,6 +320,20 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
                 self?.reloadAfterMutation()
             }
             return cell
+        case let .playback(item):
+            let cell = tableView.dequeueReusableCell(withIdentifier: LibraryPageCell.reuseID, for: indexPath) as! LibraryPageCell
+            cell.configure(
+                title: item.title,
+                urlString: item.subtitle,
+                timeText: timeFormatter.string(from: item.date),
+                host: item.url?.host ?? item.title,
+                indented: false
+            )
+            cell.onDelete = { [weak self] in
+                PlaybackHistoryStore.shared.remove(id: item.id)
+                self?.reloadAfterMutation()
+            }
+            return cell
         }
     }
 
@@ -295,6 +352,8 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
         case let .bookmark(item):
             if let url = item.url { onSelectURL?(url) }
         case let .history(item):
+            if let url = item.url { onSelectURL?(url) }
+        case let .playback(item):
             if let url = item.url { onSelectURL?(url) }
         }
     }
@@ -393,7 +452,8 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
     }
 
     @objc private func clearAll() {
-        if mode == .bookmarks {
+        switch mode {
+        case .bookmarks:
             let alert = UIAlertController(
                 title: "Clear All Bookmarks?",
                 message: "Every bookmark will be removed.",
@@ -406,7 +466,7 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
             })
             alert.addAction(UIAlertAction(title: "Cancel".l10n, style: .cancel))
             present(alert, animated: true)
-        } else {
+        case .history:
             let alert = UIAlertController(
                 title: "Clear All History?",
                 message: "Every browsing history entry will be removed.",
@@ -415,6 +475,18 @@ final class LibrarySheetViewController: UIViewController, UITableViewDataSource,
             alert.addAction(UIAlertAction(title: "Clear All", style: .destructive) { [weak self] _ in
                 HistoryStore.shared.clear(containerID: self?.containerID ?? ContainerScope.resolveContainerID(nil))
                 self?.expanded.removeAll()
+                self?.reloadAfterMutation()
+            })
+            alert.addAction(UIAlertAction(title: "Cancel".l10n, style: .cancel))
+            present(alert, animated: true)
+        case .playback:
+            let alert = UIAlertController(
+                title: "Clear Playback History?",
+                message: "Every played video and song will be removed.",
+                preferredStyle: .actionSheet
+            )
+            alert.addAction(UIAlertAction(title: "Clear All", style: .destructive) { [weak self] _ in
+                PlaybackHistoryStore.shared.clear(containerID: self?.containerID ?? ContainerScope.resolveContainerID(nil))
                 self?.reloadAfterMutation()
             })
             alert.addAction(UIAlertAction(title: "Cancel".l10n, style: .cancel))

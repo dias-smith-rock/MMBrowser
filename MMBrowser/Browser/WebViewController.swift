@@ -273,6 +273,12 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
     private let identityProfile: IdentityProfile
     /// Account container for history and autofill scoping.
     private let browsingContainerID: UUID?
+
+    var libraryContainerID: UUID {
+        browsingContainerID ?? ContainerScope.resolveContainerID(nil)
+    }
+
+    var savesLibraryHistory: Bool { !isIncognito }
     private var progressObservation: NSKeyValueObservation?
     private var loadingObservation: NSKeyValueObservation?
     private var titleObservation: NSKeyValueObservation?
@@ -3291,7 +3297,8 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     title: playback.title,
                     headers: YouTubeStreamResolver.streamPlaybackHeaders,
                     web: self,
-                    hostView: hostView
+                    hostView: hostView,
+                    videoId: videoId
                 ) { [weak self] used in
                     self?.finishCustomPlayerAttempt(used, completion: completion)
                 }
@@ -3468,7 +3475,7 @@ final class WebViewController: UIViewController, UIGestureRecognizerDelegate {
                     guard let self else { return }
                     MediaPlaybackSupport.configureAudioSessionIfNeeded()
                     // Page play does not start PiP. A tap on the PiP button does.
-                    // An explicit tap on a page video exits the float. Scroll autoplay does not.
+                    // An explicit tap on a page video exits the float. Page autoplay does not.
                     CustomPipController.shared.dismissForPageUserPlay(from: self)
                     PipSession.handleTrustedUserPlay(from: self)
                 }

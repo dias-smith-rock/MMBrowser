@@ -13,6 +13,7 @@ enum AutoClearManager {
 
         if clearHistory {
             HistoryStore.shared.clear()
+            PlaybackHistoryStore.shared.clear()
         }
 
         var types = Set<String>()
@@ -55,7 +56,10 @@ enum AutoClearManager {
 
     /// Immediately clear one category when the user turns its auto-clear switch on.
     static func clearNow(history: Bool = false, cookies: Bool = false, localStorage: Bool = false, cache: Bool = false, completion: (() -> Void)? = nil) {
-        if history { HistoryStore.shared.clear() }
+        if history {
+            HistoryStore.shared.clear()
+            PlaybackHistoryStore.shared.clear()
+        }
         var types = Set<String>()
         if cookies { types.insert(WKWebsiteDataTypeCookies) }
         if localStorage {

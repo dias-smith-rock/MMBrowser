@@ -12,6 +12,8 @@ final class CustomPipFloatingView: UIView {
     var onSeekToFraction: ((Double) -> Void)?
     var onFullscreen: (() -> Void)?
     var onPlaybackRate: ((Float) -> Void)?
+    var onShuffle: ((Bool) -> Void)?
+    var onRepeat: (() -> Void)?
     /// `nil` turns the sleep timer off; otherwise duration in seconds.
     var onSleepTimer: ((TimeInterval?) -> Void)?
     var onDockChanged: ((Bool) -> Void)?
@@ -25,6 +27,8 @@ final class CustomPipFloatingView: UIView {
 
     private let closeButton = GlassCircleButton(symbol: "xmark", pointSize: 12)
     private let returnButton = GlassCircleButton(symbol: "rectangle.on.rectangle", pointSize: 12)
+    private let shuffleButton = GlassCircleButton(symbol: "shuffle", pointSize: 12, diameter: 28)
+    private let repeatButton = GlassCircleButton(symbol: "repeat", pointSize: 12, diameter: 28)
     private let volumeTrack = GlassPillView()
     private let volumeFill = UIView()
     private let volumeIcon = UIImageView()
@@ -52,8 +56,10 @@ final class CustomPipFloatingView: UIView {
     private var hideWorkItem: DispatchWorkItem?
     /// Compact float is too narrow for mid-side chrome beside ±10s / play.
     private var sideChromeStyle: SideChromeStyle = .compact
+    private var transportChromeStyle: TransportChromeStyle?
 
     private enum SideChromeStyle { case compact, roomy }
+    private enum TransportChromeStyle { case narrow, wide }
     private lazy var dockTabPan = UIPanGestureRecognizer(target: self, action: #selector(dockTabPanned(_:)))
     private var volumeObservation: NSKeyValueObservation?
     private var isUpdatingVolumeUI = false
@@ -123,6 +129,7 @@ final class CustomPipFloatingView: UIView {
             layer.shadowOpacity = 0.18
         }
         updateSideChromeLayoutIfNeeded()
+        updateTransportChromeLayoutIfNeeded()
     }
 
     func attach(player: AVPlayer) {
@@ -165,6 +172,20 @@ final class CustomPipFloatingView: UIView {
         self.frame = frame
     }
 
+    func setShuffleOn(_ on: Bool) {
+        shuffleButton.setOn(on)
+    }
+
+    func setRepeatMode(_ mode: CustomPipPlaylistPlayerViewController.RepeatMode) {
+        repeatButton.setSymbol(mode == .one ? "repeat.1" : "repeat", pointSize: 12)
+        repeatButton.setOn(mode != .off)
+        switch mode {
+        case .off: repeatButton.accessibilityLabel = "Repeat off"
+        case .all: repeatButton.accessibilityLabel = "Repeat all"
+        case .one: repeatButton.accessibilityLabel = "Repeat one"
+        }
+    }
+
     func setDisplayedPlaybackRate(_ rate: Float) {
         speedButton.setRate(rate, notify: false)
     }
@@ -182,7 +203,9 @@ final class CustomPipFloatingView: UIView {
 
     private func configureChrome() {
         closeButton.accessibilityLabel = "Close".l10n
-        returnButton.accessibilityLabel = "Return to page"
+        returnButton.accessibilityLabel = "Playlist"
+        shuffleButton.accessibilityLabel = "Shuffle".l10n
+        repeatButton.accessibilityLabel = "Repeat all"
         rewindButton.accessibilityLabel = "Back 10 seconds"
         forwardButton.accessibilityLabel = "Forward 10 seconds"
         playButton.accessibilityLabel = "Play or pause"
@@ -192,6 +215,10 @@ final class CustomPipFloatingView: UIView {
 
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         returnButton.addTarget(self, action: #selector(returnTapped), for: .touchUpInside)
+        shuffleButton.addTarget(self, action: #selector(shuffleTapped), for: .touchUpInside)
+        repeatButton.addTarget(self, action: #selector(repeatTapped), for: .touchUpInside)
+        shuffleButton.setOn(true)
+        repeatButton.setOn(true)
         rewindButton.addTarget(self, action: #selector(rewindTapped), for: .touchUpInside)
         forwardButton.addTarget(self, action: #selector(forwardTapped), for: .touchUpInside)
         playButton.addTarget(self, action: #selector(playTapped), for: .touchUpInside)
@@ -252,6 +279,8 @@ final class CustomPipFloatingView: UIView {
         addSubview(edgeTab)
 
         overlay.addSubview(closeButton)
+        overlay.addSubview(shuffleButton)
+        overlay.addSubview(repeatButton)
         overlay.addSubview(volumeTrack)
         volumeTrack.addSubview(volumeFill)
         volumeTrack.addSubview(volumeIcon)
@@ -284,6 +313,14 @@ final class CustomPipFloatingView: UIView {
         }
         returnButton.snp.makeConstraints { make in
             make.trailing.top.equalToSuperview().inset(10)
+        }
+        shuffleButton.snp.makeConstraints { make in
+            make.centerY.equalTo(closeButton)
+            make.trailing.equalTo(overlay.snp.centerX).offset(-6)
+        }
+        repeatButton.snp.makeConstraints { make in
+            make.centerY.equalTo(closeButton)
+            make.leading.equalTo(overlay.snp.centerX).offset(6)
         }
         volumeTrack.snp.makeConstraints { make in
             make.centerY.equalTo(closeButton)
@@ -335,6 +372,33 @@ final class CustomPipFloatingView: UIView {
         }
 
         edgeTab.snp.makeConstraints { $0.edges.equalToSuperview() }
+    }
+
+    private func updateTransportChromeLayoutIfNeeded() {
+        let style: TransportChromeStyle = bounds.width < 260 ? .narrow : .wide
+        guard style != transportChromeStyle else { return }
+        transportChromeStyle = style
+        volumeTrack.isHidden = style == .narrow
+        switch style {
+        case .narrow:
+            shuffleButton.snp.remakeConstraints { make in
+                make.centerY.equalTo(closeButton)
+                make.trailing.equalTo(overlay.snp.centerX).offset(-6)
+            }
+            repeatButton.snp.remakeConstraints { make in
+                make.centerY.equalTo(closeButton)
+                make.leading.equalTo(overlay.snp.centerX).offset(6)
+            }
+        case .wide:
+            shuffleButton.snp.remakeConstraints { make in
+                make.centerY.equalTo(closeButton)
+                make.leading.equalTo(closeButton.snp.trailing).offset(8)
+            }
+            repeatButton.snp.remakeConstraints { make in
+                make.centerY.equalTo(closeButton)
+                make.trailing.equalTo(returnButton.snp.leading).offset(-8)
+            }
+        }
     }
 
     private func applyDockTabIcon(side: DockSide) {
@@ -576,6 +640,16 @@ final class CustomPipFloatingView: UIView {
     @objc private func returnTapped() {
         bumpControls()
         onReturnToPage?()
+    }
+
+    @objc private func shuffleTapped() {
+        bumpControls()
+        onShuffle?(!shuffleButton.isOn)
+    }
+
+    @objc private func repeatTapped() {
+        bumpControls()
+        onRepeat?()
     }
 
     @objc private func playTapped() {
@@ -1262,6 +1336,8 @@ private final class GlassSpeedButton: UIButton {
 private final class GlassCircleButton: UIControl {
     private let iconView = UIImageView()
     private var pointSize: CGFloat
+    private var showsOnState = false
+    private static let onTint = UIColor(red: 0.98, green: 0.45, blue: 0.09, alpha: 1)
 
     init(symbol: String, pointSize: CGFloat, diameter: CGFloat = 32) {
         self.pointSize = pointSize
@@ -1294,7 +1370,14 @@ private final class GlassCircleButton: UIControl {
         let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .bold)
         iconView.image = UIImage(systemName: name, withConfiguration: config)?
             .withRenderingMode(.alwaysTemplate)
-        iconView.tintColor = .white
+        iconView.tintColor = showsOnState ? Self.onTint : .white
+    }
+
+    var isOn: Bool { showsOnState }
+
+    func setOn(_ on: Bool) {
+        showsOnState = on
+        iconView.tintColor = on ? Self.onTint : .white
     }
 
     @objc private func touchDown() {

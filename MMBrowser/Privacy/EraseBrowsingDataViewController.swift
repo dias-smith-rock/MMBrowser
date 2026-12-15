@@ -242,6 +242,7 @@ enum BrowsingDataEraser {
         if options.history {
             for space in spaces {
                 HistoryStore.shared.clear(containerID: space.id)
+                PlaybackHistoryStore.shared.clear(containerID: space.id)
             }
         }
         if options.bookmarks {
